@@ -585,7 +585,7 @@
 				"neckLower": {
 					"rotation": {
 						"vector": [
-							55.0,
+							115,
 							0.0,
 							0.0
 						]
@@ -594,7 +594,7 @@
 				"neckUpper": {
 					"rotation": {
 						"vector": [
-							35.0,
+							-120,
 							0.0,
 							0.0
 						]
@@ -603,7 +603,7 @@
 				"head": {
 					"rotation": {
 						"vector": [
-							-97.5,
+							0,
 							0,
 							0
 						]
@@ -686,7 +686,7 @@
 				"neckLower": {
 					"rotation": {
 						"vector": [
-							67.5,
+							130,
 							0,
 							0
 						]
@@ -695,7 +695,7 @@
 				"neckUpper": {
 					"rotation": {
 						"vector": [
-							17.5,
+							-144,
 							0,
 							0
 						]
@@ -704,7 +704,7 @@
 				"head": {
 					"rotation": {
 						"vector": [
-							-97.5,
+							9,
 							0,
 							0
 						]

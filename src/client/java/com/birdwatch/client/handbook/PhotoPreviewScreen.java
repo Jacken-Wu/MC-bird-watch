@@ -1,7 +1,7 @@
 package com.birdwatch.client.handbook;
 
 import com.birdwatch.BirdWatchMod;
-import com.birdwatch.config.BirdWatchConfig;
+import com.birdwatch.client.photo.PhotoCrop;
 import com.birdwatch.item.PhotoPrintItem;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
@@ -24,9 +24,20 @@ import java.nio.file.Path;
 public class PhotoPreviewScreen extends Screen {
 	private final ItemStack stack;
 	private Identifier textureId;
-	private int texW;
-	private int texH;
+	private boolean waitingForImage;
+	private int retryTicks;
+	private int texW, texH;
 	private Button closeButton;
+
+	@Override
+	public void tick() {
+		super.tick();
+		if (waitingForImage && --retryTicks <= 0) {
+			retryTicks = 10;
+			waitingForImage = false;
+			loadTexture();
+		}
+	}
 
 	public PhotoPreviewScreen(ItemStack stack) {
 		super(Component.translatable("screen.birdwatch.photo_preview"));
@@ -49,7 +60,7 @@ public class PhotoPreviewScreen extends Screen {
 		if (photo.isEmpty()) {
 			return;
 		}
-		double[] crop = parseCrop(tag.getString(PhotoPrintItem.KEY_CROP).orElse(""));
+		PhotoCrop crop = PhotoCrop.parse(tag.getString(PhotoPrintItem.KEY_CROP).orElse(""));
 		Path png;
 		if (photo.contains("/") || photo.contains(".png")) {
 			// 旧架构:路径形式,读旧照片根
@@ -58,29 +69,17 @@ public class PhotoPreviewScreen extends Screen {
 			// 新架构:printId,读客户端缓存;缺失时按需请求服务端
 			png = com.birdwatch.client.photo.PhotoStorage.printCacheRoot().resolve(photo + ".png");
 			if (!Files.exists(png)) {
-				net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-					new com.birdwatch.network.ModNetworking.PrintImageRequestPayload(photo));
+				waitingForImage = true;
+				com.birdwatch.client.photo.PhotoPrintSpecialRenderer.requestMissing(photo);
 				return;
 			}
 		}
-		try (InputStream in = Files.newInputStream(png)) {
-			NativeImage source = NativeImage.read(in);
-			int w = Math.max(1, (int) Math.round(source.getWidth() * crop[2]));
-			int h = Math.max(1, (int) Math.round(source.getHeight() * crop[3]));
-			int sx = (int) Math.round(source.getWidth() * crop[0]);
-			int sy = (int) Math.round(source.getHeight() * crop[1]);
-			NativeImage cropped = new NativeImage(w, h, true);
-			for (int y = 0; y < h; y++) {
-				for (int x = 0; x < w; x++) {
-					cropped.setPixel(x, y, source.getPixel(Math.min(source.getWidth() - 1, sx + x),
-						Math.min(source.getHeight() - 1, sy + y)));
-				}
-			}
-			source.close();
-			texW = w;
-			texH = h;
+		try (InputStream in = Files.newInputStream(png); NativeImage source = NativeImage.read(in)) {
+			NativeImage cropped = crop.copy(source, Integer.MAX_VALUE, false);
+			texW = cropped.getWidth();
+			texH = cropped.getHeight();
 			textureId = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID,
-				"preview_" + Integer.toHexString(photo.hashCode()) + "_" + w + "x" + h);
+				"preview_" + Integer.toHexString(photo.hashCode()) + "_" + texW + "x" + texH);
 			Minecraft.getInstance().getTextureManager().register(textureId,
 				new DynamicTexture(() -> "birdwatch preview " + photo, cropped));
 		} catch (IOException e) {
@@ -88,20 +87,10 @@ public class PhotoPreviewScreen extends Screen {
 		}
 	}
 
-	private static double[] parseCrop(String crop) {
-		if (crop != null && !crop.isBlank()) {
-			String[] parts = crop.split(",");
-			if (parts.length == 4) {
-				try {
-					return new double[]{
-						Double.parseDouble(parts[0]), Double.parseDouble(parts[1]),
-						Double.parseDouble(parts[2]), Double.parseDouble(parts[3])
-					};
-				} catch (NumberFormatException ignored) {
-				}
-			}
-		}
-		return new double[]{0, 0, 1, 1};
+	@Override
+	public void removed() {
+		if (textureId != null) Minecraft.getInstance().getTextureManager().release(textureId);
+		super.removed();
 	}
 
 	@Override
@@ -123,14 +112,14 @@ public class PhotoPreviewScreen extends Screen {
 		graphics.text(mc.font, title, this.width / 2 - mc.font.width(title) / 2, 8, 0xFFFFFFFF);
 
 		if (textureId == null) {
-			graphics.text(mc.font, Component.translatable("screen.birdwatch.photo_preview.invalid"),
+			graphics.text(mc.font, Component.translatable(waitingForImage ? "screen.birdwatch.photo_preview.loading" : "screen.birdwatch.photo_preview.invalid"),
 				this.width / 2 - 60, this.height / 2, 0xFF888888);
 			super.extractRenderState(graphics, mouseX, mouseY, partialTick);
 			return;
 		}
 		// 大图按比例显示
 		int maxW = this.width - 80;
-		int maxH = this.height - 80;
+		int maxH = this.height - 88;
 		double ratio = Math.min((double) maxW / texW, (double) maxH / texH);
 		int w = (int) (texW * ratio);
 		int h = (int) (texH * ratio);

@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -37,6 +38,19 @@ import java.util.List;
  * 是"幽灵物品"(服务端不知情),生存模式点击一次即被同步清掉(踩坑记录)。
  */
 public final class ModNetworking {
+	public static final CustomPacketPayload.Type<AlbumIdPayload> ALBUM_ID =
+		new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "album_id"));
+
+	public record AlbumIdPayload(String id) implements CustomPacketPayload {
+		public static final StreamCodec<RegistryFriendlyByteBuf, AlbumIdPayload> CODEC =
+			StreamCodec.composite(ByteBufCodecs.STRING_UTF8, AlbumIdPayload::id, AlbumIdPayload::new);
+
+		@Override
+		public Type<AlbumIdPayload> type() {
+			return ALBUM_ID;
+		}
+	}
+
 	public static final CustomPacketPayload.Type<OpenLensMenuPayload> OPEN_LENS_MENU =
 		new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "open_lens_menu"));
 	public static final CustomPacketPayload.Type<PhotoRatedPayload> PHOTO_RATED =
@@ -268,6 +282,7 @@ public final class ModNetworking {
 	}
 
 	public static void register() {
+		PayloadTypeRegistry.clientboundPlay().register(ALBUM_ID, AlbumIdPayload.CODEC);
 		// 服务端 → 客户端:印刷图下发 / 删除通知 / 生物图鉴状态
 		PayloadTypeRegistry.clientboundPlay().register(PRINT_IMAGE, PrintImagePayload.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(PRINT_IMAGE_DELETE, PrintImageDeletePayload.CODEC);
@@ -352,17 +367,16 @@ public final class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(PRINT_REQUEST, (payload, context) -> {
 			ServerPlayer player = context.player();
 			context.server().execute(() -> {
-				// 消耗 1 张纸
-				boolean consumed = false;
+				ItemStack paper = ItemStack.EMPTY;
 				for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
 					ItemStack stack = player.getInventory().getItem(i);
 					if (stack.is(Items.PAPER)) {
-						stack.shrink(1);
-						consumed = true;
+						paper = stack;
 						break;
 					}
 				}
-				if (!consumed) {
+				if (paper.isEmpty()) {
+					player.sendSystemMessage(Component.translatable("screen.birdwatch.print.no_paper"));
 					return;
 				}
 				// 服务端写印刷图文件并创建印刷照片物品入包(photo=printId)
@@ -370,12 +384,17 @@ public final class ModNetworking {
 					payload.pngBytes(), payload.species(), payload.score(), payload.tier(), payload.birdsJson());
 				if (printId == null) {
 					BirdWatchMod.LOGGER.error("[Print] 印刷图写入失败,物品未创建");
+					player.sendSystemMessage(Component.translatable("screen.birdwatch.print.fail"));
 					return;
 				}
 				ItemStack print = createPrintItem(printId, payload.species(),
 					payload.score(), payload.tier(), payload.crop());
-				if (!player.getInventory().add(print)) {
+				paper.shrink(1);
+				if (player.getInventory().add(print)) {
+					player.sendSystemMessage(Component.translatable("screen.birdwatch.print.done"));
+				} else {
 					player.drop(print, false);
+					player.sendSystemMessage(Component.translatable("screen.birdwatch.print.dropped"));
 				}
 				// 主动下发印刷图给印刷者:物品入包后 GUI 图标首次渲染需要缓存已就绪,
 				// 否则 atlas 槽位烘焙成空白且不再重绘(物品栏无缩略图,踩坑记录)

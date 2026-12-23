@@ -1,11 +1,9 @@
 package com.birdwatch.client.handbook;
 
 import com.birdwatch.BirdWatchMod;
+import com.birdwatch.client.photo.PhotoCrop;
 import com.birdwatch.client.CameraSession;
 import com.birdwatch.client.PhotoIndex;
-import com.birdwatch.config.BirdWatchConfig;
-import com.birdwatch.item.PhotoPrintItem;
-import com.birdwatch.registry.ModItems;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -14,7 +12,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import java.io.IOException;
@@ -37,10 +34,8 @@ public class PrintScreen extends Screen {
 	/** 返回相册后,相册关闭是否恢复取景器(继承自打开印刷前的相册状态) */
 	private final boolean resumeViewfinderAfter;
 	/** 裁剪矩形(归一化 0~1):x, y, w, h */
-	private double cropX = 0;
-	private double cropY = 0;
-	private double cropW = 1;
-	private double cropH = 1;
+	private PhotoCrop crop = PhotoCrop.FULL;
+	private int sourceWidth = 1, sourceHeight = 1;
 	/** 当前拖拽的角(-1 无) */
 	private int dragCorner = -1;
 	private Identifier textureId;
@@ -70,11 +65,20 @@ public class PrintScreen extends Screen {
 		textureId = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "print_" + record.name().hashCode());
 		try (InputStream in = Files.newInputStream(record.pngPath())) {
 			NativeImage image = NativeImage.read(in);
+			sourceWidth = image.getWidth();
+			sourceHeight = image.getHeight();
 			Minecraft.getInstance().getTextureManager().register(textureId,
 				new DynamicTexture(() -> "birdwatch print " + record.name(), image));
 		} catch (IOException e) {
+			textureId = null;
 			BirdWatchMod.LOGGER.error("[BirdWatch] 印刷界面无法加载照片 {}", record.pngPath(), e);
 		}
+	}
+
+	@Override
+	public void removed() {
+		if (textureId != null) Minecraft.getInstance().getTextureManager().release(textureId);
+		super.removed();
 	}
 
 	@Override
@@ -85,22 +89,17 @@ public class PrintScreen extends Screen {
 			.bounds(this.width / 2 - 110, this.height - 28, 100, 20).build();
 		closeButton = Button.builder(Component.translatable("gui.birdwatch.close"), b -> this.onClose())
 			.bounds(this.width / 2 + 10, this.height - 28, 100, 20).build();
-		printButton.visible = true;
+		printButton.active = textureId != null;
 		closeButton.visible = true;
 		this.addRenderableWidget(printButton);
 		this.addRenderableWidget(closeButton);
 	}
 
-	/** 照片显示区域(保持 16:9,自适应窗口) */
 	private int[] imageRect() {
-		int maxW = this.width - 120;
-		int maxH = this.height - 90;
-		int imgW = maxW;
-		int imgH = maxW * 9 / 16;
-		if (imgH > maxH) {
-			imgH = maxH;
-			imgW = maxH * 16 / 9;
-		}
+		double scale = Math.min((double) Math.max(1, width - 40) / sourceWidth,
+			(double) Math.max(1, height - 96) / sourceHeight);
+		int imgW = Math.max(1, (int) Math.round(sourceWidth * scale));
+		int imgH = Math.max(1, (int) Math.round(sourceHeight * scale));
 		return new int[]{this.width / 2 - imgW / 2, 34, imgW, imgH};
 	}
 
@@ -117,10 +116,10 @@ public class PrintScreen extends Screen {
 			graphics.blit(textureId, x, y, x + w, y + h, 0.0f, 1.0f, 0.0f, 1.0f);
 		}
 		// 裁剪框:暗化框外 + 亮框 + 四角柄
-		int cx = (int) (x + cropX * w);
-		int cy = (int) (y + cropY * h);
-		int cw = (int) (cropW * w);
-		int ch = (int) (cropH * h);
+		int cx = (int) (x + crop.x() * w);
+		int cy = (int) (y + crop.y() * h);
+		int cw = (int) (crop.width() * w);
+		int ch = (int) (crop.height() * h);
 		graphics.fill(x, y, x + w, cy, 0x88000000);
 		graphics.fill(x, cy + ch, x + w, y + h, 0x88000000);
 		graphics.fill(x, cy, cx, cy + ch, 0x88000000);
@@ -155,10 +154,10 @@ public class PrintScreen extends Screen {
 			return false;
 		}
 		int[] r = imageRect();
-		int cx = (int) (r[0] + cropX * r[2]);
-		int cy = (int) (r[1] + cropY * r[3]);
-		int cw = (int) (cropW * r[2]);
-		int ch = (int) (cropH * r[3]);
+		int cx = (int) (r[0] + crop.x() * r[2]);
+		int cy = (int) (r[1] + crop.y() * r[3]);
+		int cw = (int) (crop.width() * r[2]);
+		int ch = (int) (crop.height() * r[3]);
 		int[][] corners = corners(cx, cy, cw, ch);
 		double mx = event.x();
 		double my = event.y();
@@ -187,22 +186,12 @@ public class PrintScreen extends Screen {
 		double ry = (event.y() - r[1]) / r[3];
 		double min = (double) BORDER / r[2];
 		double minH = (double) BORDER / r[3];
-		if (dragCorner == 0) { // 左上:收缩/扩张
-			cropX = Math.max(0, Math.min(cropX, rx - min));
-			cropW = Math.max(min, cropX + cropW - cropX);
-			cropX = Math.min(cropX, 1 - cropW);
-		} else if (dragCorner == 1) { // 右上
-			cropW = Math.max(min, Math.min(1 - cropX, rx - cropX));
-		} else if (dragCorner == 2) { // 左下
-			cropH = Math.max(minH, Math.min(1 - cropY, ry - cropY));
-		} else if (dragCorner == 3) { // 右下
-			cropW = Math.max(min, Math.min(1 - cropX, rx - cropX));
-			cropH = Math.max(minH, Math.min(1 - cropY, ry - cropY));
-		} else { // 移动(用 dx/dy 增量)
-			double nx = Math.max(0, Math.min(1 - cropW, cropX + dx / r[2]));
-			double ny = Math.max(0, Math.min(1 - cropH, cropY + dy / r[3]));
-			cropX = nx;
-			cropY = ny;
+		if (dragCorner < 4) {
+			crop = crop.resize(dragCorner, rx, ry, min, minH);
+		} else {
+			double x = Math.clamp(crop.x() + dx / r[2], 0, Math.max(0, 1 - crop.width()));
+			double y = Math.clamp(crop.y() + dy / r[3], 0, Math.max(0, 1 - crop.height()));
+			crop = new PhotoCrop(x, y, crop.width(), crop.height());
 		}
 		return true;
 	}
@@ -251,8 +240,7 @@ public class PrintScreen extends Screen {
 			tier = "";
 		}
 		// 裁剪 + 缩放 512px + PNG 编码,字节上传服务端(印刷图存服务端存档,与物品绑定)
-		final double[] c = parseCrop(cropX + "," + cropY + "," + cropW + "," + cropH);
-		final byte[] pngBytes = cropAndEncode(c);
+		final byte[] pngBytes = cropAndEncode();
 		if (pngBytes == null) {
 			mc.player.sendSystemMessage(Component.translatable("screen.birdwatch.print.fail"));
 			return;
@@ -265,7 +253,6 @@ public class PrintScreen extends Screen {
 			new com.birdwatch.network.ModNetworking.PrintRequestPayload(
 				pngBytes, species, score, tier, "0,0,1,1", birdsJson)); // 裁剪已烘焙进文件
 		BirdWatchMod.LOGGER.info("[Print] 印刷请求已发送 bytes={} species={}", pngBytes.length, species);
-		mc.player.sendSystemMessage(Component.translatable("screen.birdwatch.print.done"));
 		this.onClose();
 	}
 
@@ -273,80 +260,20 @@ public class PrintScreen extends Screen {
 	 * 按当前裁剪矩形裁切原图 → 缩放(最大边 512px)→ PNG 编码。
 	 * 返回 PNG 字节;失败返回 null。
 	 */
-	private byte[] cropAndEncode(double[] c) {
-		try {
-			NativeImage source;
-			try (InputStream in = Files.newInputStream(record.pngPath())) {
-				source = NativeImage.read(in);
-			}
-			int w = Math.max(1, (int) Math.round(source.getWidth() * c[2]));
-			int h = Math.max(1, (int) Math.round(source.getHeight() * c[3]));
-			int sx = (int) Math.round(source.getWidth() * c[0]);
-			int sy = (int) Math.round(source.getHeight() * c[1]);
-			NativeImage cropped = new NativeImage(w, h, true);
-			for (int y = 0; y < h; y++) {
-				for (int x = 0; x < w; x++) {
-					cropped.setPixel(x, y, source.getPixel(Math.min(source.getWidth() - 1, sx + x),
-						Math.min(source.getHeight() - 1, sy + y)));
-				}
-			}
-			source.close();
-			// 缩放最大边 512px(等比),控制网络包大小;印刷纹理展示本就小,清晰度足够
-			NativeImage scaled = scaleMaxSide(cropped, 512);
-			cropped.close();
-			// 26.2 NativeImage 无 writeToBytes:临时文件中转 → 读字节 → 删除
+	private byte[] cropAndEncode() {
+		try (InputStream in = Files.newInputStream(record.pngPath());
+			 NativeImage source = NativeImage.read(in);
+			 NativeImage scaled = crop.copy(source, 512, false)) {
 			Path tmp = Files.createTempFile("birdwatch_print", ".png");
 			try {
 				scaled.writeToFile(tmp);
 				return Files.readAllBytes(tmp);
 			} finally {
-				scaled.close();
 				Files.deleteIfExists(tmp);
 			}
 		} catch (IOException e) {
 			BirdWatchMod.LOGGER.error("[BirdWatch] 裁剪照片编码失败", e);
 			return null;
 		}
-	}
-
-	/**
-	 * 等比缩放到最大边 ≤ maxSide;已满足则返回独立拷贝(不能返回原对象 ——
-	 * 调用方会 close 原图,返回同一对象会导致 writeToFile 抛
-	 * "Image is not allocated"(实测踩坑)。
-	 */
-	private static NativeImage scaleMaxSide(NativeImage img, int maxSide) {
-		int w = img.getWidth();
-		int h = img.getHeight();
-		if (w <= maxSide && h <= maxSide) {
-			NativeImage copy = new NativeImage(w, h, true);
-			copy.copyFrom(img);
-			return copy;
-		}
-		double scale = (double) maxSide / Math.max(w, h);
-		int nw = Math.max(1, (int) Math.round(w * scale));
-		int nh = Math.max(1, (int) Math.round(h * scale));
-		NativeImage out = new NativeImage(nw, nh, true);
-		for (int y = 0; y < nh; y++) {
-			for (int x = 0; x < nw; x++) {
-				out.setPixel(x, y, img.getPixel(Math.min(w - 1, (int) (x / scale)),
-					Math.min(h - 1, (int) (y / scale))));
-			}
-		}
-		img.close();
-		return out;
-	}
-
-	private static double[] parseCrop(String cropStr) {
-		String[] parts = cropStr.split(",");
-		if (parts.length == 4) {
-			try {
-				return new double[]{
-					Double.parseDouble(parts[0]), Double.parseDouble(parts[1]),
-					Double.parseDouble(parts[2]), Double.parseDouble(parts[3])
-				};
-			} catch (NumberFormatException ignored) {
-			}
-		}
-		return new double[]{0, 0, 1, 1};
 	}
 }

@@ -39,6 +39,10 @@ public class BirdWatchModClient implements ClientModInitializer {
 		hideVanillaHudInViewfinder();
 		registerEntityRenderers();
 		registerPhotoPrintSpecialModel();
+		net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+			com.birdwatch.network.ModNetworking.ALBUM_ID, (payload, context) ->
+				context.client().execute(() -> com.birdwatch.client.photo.PhotoStorage.selectAlbum(
+					java.util.UUID.fromString(payload.id()), context.player().getUUID())));
 		registerPrintImageReceiver();
 		registerBestiaryReceiver();
 	}
@@ -57,6 +61,7 @@ public class BirdWatchModClient implements ClientModInitializer {
 			com.birdwatch.network.ModNetworking.PRINT_IMAGE,
 			(payload, context) -> {
 				context.client().execute(() -> {
+					if (!com.birdwatch.client.photo.PhotoStorage.ready()) return;
 					try {
 						java.nio.file.Path cache = com.birdwatch.client.photo.PhotoStorage.printCacheRoot();
 						java.nio.file.Files.createDirectories(cache);
@@ -72,6 +77,7 @@ public class BirdWatchModClient implements ClientModInitializer {
 			com.birdwatch.network.ModNetworking.PRINT_IMAGE_DELETE,
 			(payload, context) -> {
 				context.client().execute(() -> {
+					if (!com.birdwatch.client.photo.PhotoStorage.ready()) return;
 					try {
 						java.nio.file.Files.deleteIfExists(
 							com.birdwatch.client.photo.PhotoStorage.printCacheRoot()
@@ -84,7 +90,7 @@ public class BirdWatchModClient implements ClientModInitializer {
 		// 周期清理超龄 print_cache(兜底:创造模式删除物品/掉落物自然消失无删除通知,
 		// 服务端 GC 删文件但客户端缓存残留;超过 7 天未触碰的缓存视为可弃)
 		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			if (client.level == null || ++cacheGcCooldown % 12000 != 0) {
+			if (client.level == null || !com.birdwatch.client.photo.PhotoStorage.ready() || ++cacheGcCooldown % 12000 != 0) {
 				return;
 			}
 			try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(

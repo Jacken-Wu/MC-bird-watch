@@ -6,6 +6,7 @@
 		"CameraMixin",
 		"GuiMixin",
 		"KeyMappingMixin",
+		"MouseHandlerMixin",
 		"ItemInHandRendererMixin",
 		"GameRendererAccessor",
 		"GameRendererMixin",

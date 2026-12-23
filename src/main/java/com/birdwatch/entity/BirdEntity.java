@@ -34,6 +34,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -71,9 +73,8 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	/** 巡航飞行总时长下限/上限(12~24 秒,随机) */
 	private static final int FLIGHT_MIN_TICKS = 240;
 	private static final int FLIGHT_MAX_TICKS = 480;
-	/** GOTO 飞行兜底时长(8~12 秒) */
+	/** GOTO 飞行基础时长，按距离延长 */
 	private static final int GOTO_FLIGHT_MIN_TICKS = 160;
-	private static final int GOTO_FLIGHT_MAX_TICKS = 240;
 	/** 随机转向间隔(30~70 tick) */
 	private static final int TURN_MIN_TICKS = 30;
 	private static final int TURN_MAX_TICKS = 70;
@@ -135,8 +136,6 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	private int stuckTicks;
 	/** GOTO 寻路失败后是否已抬升目标重试(防森林/峡谷地形 A* 失败原地落水) */
 	private boolean gotoElevated;
-	/** 起飞点高度(兜底基准) */
-	private double flightBaseY;
 
 	public BirdEntity(EntityType<? extends BirdEntity> type, Level level) {
 		super(type, level);
@@ -189,6 +188,20 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	@Override
 	public boolean isTransmittingWaypoint() {
 		return false;
+	}
+
+	/** 群系和权重由注册表统一管理。限制湿地鸟在同一段水域反复补群。 */
+	@Override
+	public boolean checkSpawnRules(net.minecraft.world.level.LevelAccessor level,
+			net.minecraft.world.entity.EntitySpawnReason reason) {
+		if (!super.checkSpawnRules(level, reason)) return false;
+		if (reason != net.minecraft.world.entity.EntitySpawnReason.NATURAL
+				|| species().habitat() != Habitat.WETLAND) return true;
+
+		// 不额外要求随机 Y 恰好命中岸面，避免狭窄河道几乎无法生成。
+		if (!isOpenSkyAt(blockPosition())) return false;
+		return level.getEntitiesOfClass(BirdEntity.class, getBoundingBox().inflate(24, 12, 24),
+			bird -> bird.getType() == getType() && bird.isAlive()).size() < species().spawnMaxGroup();
 	}
 
 	/**
@@ -466,43 +479,67 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		setYHeadRot(getYRot());
 	}
 
-	/** 起飞结束 → 进入巡航飞行(导航随机目标,时长结束自然落地) */
-	private void enterFlight() {
-		setState(State.FLYING);
-		setNoGravity(true);
-		getNavigation().stop();
-		swapMoveControl(true); // 换飞行移动控制(自动开无重力,3D 移动)
-		swapNavigation(true); // 换飞行寻路(3D A* 避障)
-		flightMode = FlightMode.CRUISE;
-		flightTicksRemaining = FLIGHT_MIN_TICKS + getRandom().nextInt(FLIGHT_MAX_TICKS - FLIGHT_MIN_TICKS);
-		turnCooldown = 20;
-		flightExtensions = 0;
-		lastFlyPos = position();
-		stuckTicks = 0;
-		flightBaseY = position().y;
-		flapSoundCooldown = 6;
+	@Override
+	protected void addAdditionalSaveData(ValueOutput output) {
+		super.addAdditionalSaveData(output);
+		if (state == State.TAKEOFFING) {
+			new BirdFlightData(takeoffTicks, 0, 0, null, false).save(output);
+		} else if (isFlying()) {
+			new BirdFlightData(0, flightTicksRemaining, flightExtensions,
+				flightMode == FlightMode.GOTO ? flyTarget : null, gotoElevated).save(output);
+		}
 	}
 
-	/** 定向飞行:飞向目标点(巡航高度飞行,接近后降落),水平 < 3 格或超时落地 */
-	public void enterGotoFlight(Vec3 target) {
-		BirdWatchMod.LOGGER.debug("[Bird:{}] GOTO 飞行开始 target=({}, {}, {}) dist={}",
-			species().id(), target.x, target.y, target.z, position().distanceTo(target));
+	@Override
+	protected void readAdditionalSaveData(ValueInput input) {
+		super.readAdditionalSaveData(input);
+		if (isNoAi()) return;
+		BirdFlightData data = BirdFlightData.load(input, isNoGravity() && !onGround());
+		if (data == null) {
+			if (isFlying() || state == State.TAKEOFFING) landFlight();
+			else if (isNoGravity()) setNoGravity(false);
+		} else if (data.takeoffTicks() > 0) {
+			// 原版已恢复朝向和速度，不重播受惊音效或再次施加起飞冲量。
+			takeoffTicks = Math.min(data.takeoffTicks(), species().takeoffTicks());
+			setState(State.TAKEOFFING);
+			setNoGravity(true);
+		} else {
+			beginFlight(data.target(), data.flightTicks());
+			flightExtensions = Math.clamp(data.extensions(), 0, MAX_FLIGHT_EXTENSIONS);
+			gotoElevated = data.elevated();
+			// 巡航路径不进存档，首个 AI tick 立即重新选点。
+			turnCooldown = 0;
+		}
+	}
+
+	/** 起飞、定向飞行与读档共用同一套移动控制、导航和动画状态。 */
+	private void beginFlight(Vec3 target, int ticks) {
 		setState(State.FLYING);
 		setNoGravity(true);
 		getNavigation().stop();
 		swapMoveControl(true);
 		swapNavigation(true);
-		flightMode = FlightMode.GOTO;
+		flightMode = target == null ? FlightMode.CRUISE : FlightMode.GOTO;
+		flyTarget = target;
 		gotoElevated = false;
-		// 目标抬高到巡航高度:长途飞行不穿树林;到达判定只看水平距离,到时自然下降
-		flyTarget = new Vec3(target.x, groundAt(target.x, target.z) + CRUISE_ALTITUDE, target.z);
-		// 超时按距离缩放(每格 ~4 tick,上限 30 秒)
-		double dist = position().distanceTo(flyTarget);
-		flightTicksRemaining = (int) Math.min(600.0, GOTO_FLIGHT_MIN_TICKS + dist * 4.0);
+		flightTicksRemaining = ticks;
+		turnCooldown = 20;
+		flightExtensions = 0;
 		lastFlyPos = position();
 		stuckTicks = 0;
-		flightBaseY = position().y;
 		flapSoundCooldown = 6;
+	}
+
+	private void enterFlight() {
+		beginFlight(null, FLIGHT_MIN_TICKS + getRandom().nextInt(FLIGHT_MAX_TICKS - FLIGHT_MIN_TICKS));
+	}
+
+	/** 定向飞行：飞向目标上方，到达后自然下降。 */
+	public void enterGotoFlight(Vec3 target) {
+		Vec3 destination = new Vec3(target.x, groundAt(target.x, target.z) + CRUISE_ALTITUDE, target.z);
+		int ticks = (int) Math.min(BirdFlightData.MAX_TICKS,
+			GOTO_FLIGHT_MIN_TICKS + position().distanceTo(destination) * 4.0);
+		beginFlight(destination, ticks);
 	}
 
 	public boolean isFlying() {
@@ -1039,7 +1076,7 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public void stop() {
-			bird.setState(State.IDLE);
+			if (bird.getState() == State.SLEEPING) bird.setState(State.IDLE);
 		}
 	}
 
@@ -1113,7 +1150,7 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public void stop() {
-			bird.setState(State.IDLE);
+			if (bird.getState() == State.FORAGING) bird.setState(State.IDLE);
 		}
 	}
 

@@ -4,6 +4,7 @@ import com.birdwatch.BirdWatchMod;
 import com.birdwatch.camera.LensDefinition;
 import com.birdwatch.camera.LensRegistry;
 import com.birdwatch.item.CameraItem;
+import com.birdwatch.client.photo.PhotoStorage;
 import com.birdwatch.registry.ModItems;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -27,9 +28,9 @@ import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * 取景器会话(M1):
- * - 右键进入/拍照,潜行+右键打开镜头选择,ESC 退出(KeyboardHandlerMixin 拦截,不触发暂停)
- * - 数字键 1-5 选择调节项(KeyboardHandlerMixin 拦截,与物品栏隔离),滚轮调值
+ * 取景器会话:
+ * - 右键进入/退出，左键拍照,潜行+右键打开镜头选择,ESC 退出
+ * - 数字键 1-6 选择调节项(KeyMappingMixin 拦截物品栏操作),滚轮调值
  * - 中心射线测距 + 曝光/景深/防抖计算(参数的可视反馈,M3 做真实景深渲染)
  */
 public final class CameraSession {
@@ -38,7 +39,10 @@ public final class CameraSession {
 	public static final int PARAM_SHUTTER = 2;
 	public static final int PARAM_ISO = 3;
 	public static final int PARAM_FOCUS = 4;
-	private static final int PARAM_COUNT = 5;
+	public static final int PARAM_AUTO = 5;
+	private static final int PARAM_COUNT = 6;
+	private final AutoFocus focusMotor = new AutoFocus();
+	private boolean autoFocus;
 
 	/** 快门档位(秒) */
 	public static final double[] SHUTTERS = {1 / 15.0, 1 / 30.0, 1 / 60.0, 1 / 125.0, 1 / 250.0, 1 / 500.0, 1 / 1000.0, 1 / 2000.0};
@@ -77,7 +81,7 @@ public final class CameraSession {
 	private final boolean[] prevParamKeyDown = new boolean[PARAM_COUNT];
 	/** 参数键的 GLFW 键码 */
 	private static final int[] PARAM_KEYS = {
-		GLFW.GLFW_KEY_1, GLFW.GLFW_KEY_2, GLFW.GLFW_KEY_3, GLFW.GLFW_KEY_4, GLFW.GLFW_KEY_5
+		GLFW.GLFW_KEY_1, GLFW.GLFW_KEY_2, GLFW.GLFW_KEY_3, GLFW.GLFW_KEY_4, GLFW.GLFW_KEY_5, GLFW.GLFW_KEY_6
 	};
 
 	private CameraSession(Minecraft minecraft) {
@@ -86,6 +90,14 @@ public final class CameraSession {
 
 	public static void init() {
 		instance = new CameraSession(Minecraft.getInstance());
+		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
+			instance.exitViewfinder();
+			instance.bestiarySentThisSession.clear();
+			com.birdwatch.client.handbook.BestiaryProgress.apply(java.util.List.of());
+			PhotoStorage.disconnect();
+			clearResumeViewfinder();
+			com.birdwatch.client.photo.PhotoPrintSpecialRenderer.clearCache();
+		});
 		ClientTickEvents.END_CLIENT_TICK.register(instance::tick);
 		ClientHotbarScrollEvents.ALLOW.register(instance::onScroll);
 		LevelRenderEvents.END_MAIN.register(context -> instance.onLevelRenderEnd());
@@ -132,11 +144,12 @@ public final class CameraSession {
 		return lastTargetDistance;
 	}
 
-	/** 参数键轮询(取景器内):数字键 1-5 边缘触发切换参数 */
+	/** 参数键轮询(取景器内):数字键 1-6 边缘触发切换参数 */
 	private void pollParamKeys(Minecraft mc) {
 		for (int i = 0; i < PARAM_COUNT; i++) {
 			boolean down = InputConstants.isKeyDown(mc.getWindow(), PARAM_KEYS[i]);
-			if (down && !prevParamKeyDown[i]) {
+			if (down && !prevParamKeyDown[i] && !(autoFocus && i == PARAM_FOCUS)) {
+				scrollAccumulator = 0;
 				selectedParam = i;
 			}
 			prevParamKeyDown[i] = down;
@@ -148,11 +161,40 @@ public final class CameraSession {
 	/** 相册关闭后是否自动恢复取景器(由 E 键打开相册时置位) */
 	private static boolean resumeViewfinderAfterAlbum;
 
+	public boolean handleCameraClick(int button) {
+		var mc = minecraft;
+		if (mc.player == null || mc.level == null || !mc.player.isAlive() || !PhotoStorage.ready()
+				|| mc.gui.screen() != null || mc.gui.overlay() != null || !mc.mouseHandler.isMouseGrabbed()
+				|| !mc.player.getMainHandItem().is(ModItems.CAMERA)) return false;
+		if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+			if (mc.player.isShiftKeyDown()) {
+				exitViewfinder();
+				ClientPlayNetworking.send(new com.birdwatch.network.ModNetworking.OpenLensMenuPayload());
+			} else if (active) {
+				exitViewfinder();
+			} else {
+				enterViewfinder();
+			}
+			return true;
+		}
+		if (active && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+			queueCapture();
+			return true;
+		}
+		return false;
+	}
+
 	private void tick(Minecraft mc) {
-		if (mc.player == null) {
+		if (mc.player == null || mc.level == null || !mc.player.isAlive()) {
+			exitViewfinder();
 			return;
 		}
-		// 有界面打开时(鼠标未被捕获)不处理取景器输入
+		if (active && !mc.player.getMainHandItem().is(ModItems.CAMERA)) {
+			exitViewfinder();
+			return;
+		}
+		if (!PhotoStorage.ready()) return;
+		// 相机鼠标点击由 MouseHandlerMixin 单独处理，以下轮询仅处理图鉴、预览和键盘。
 		if (!mc.mouseHandler.isMouseGrabbed()) {
 			prevRightPressed = false;
 			prevInventoryDown = false;
@@ -170,9 +212,7 @@ public final class CameraSession {
 		}
 
 		boolean rightPressed = mc.mouseHandler.isRightPressed();
-		boolean shiftDown = mc.player.isShiftKeyDown();
 		ItemStack held = mc.player.getMainHandItem();
-		boolean holdingCamera = held.is(ModItems.CAMERA);
 		boolean holdingHandbook = held.is(ModItems.HANDBOOK);
 		boolean holdingBestiary = held.is(ModItems.BESTIARY);
 		boolean holdingPhotoPrint = held.is(ModItems.PHOTO_PRINT);
@@ -194,11 +234,6 @@ public final class CameraSession {
 						Minecraft.getInstance().setScreenAndShow(
 							new com.birdwatch.client.handbook.PhotoPreviewScreen(held));
 					}
-				} else if (holdingCamera && !shiftDown) {
-					enterViewfinder();
-				} else if (holdingCamera) {
-					// 潜行+右键:客户端判定潜行(服务端 isShiftKeyDown 不可靠),C2S 请求打开镜头槽
-					ClientPlayNetworking.send(new com.birdwatch.network.ModNetworking.OpenLensMenuPayload());
 				}
 			}
 		} else {
@@ -208,24 +243,20 @@ public final class CameraSession {
 			InputConstants.Key invKey = KeyMappingHelper.getBoundKeyOf(mc.options.keyInventory);
 			boolean invDown = InputConstants.isKeyDown(mc.getWindow(), invKey.getValue());
 			if (invDown && !prevInventoryDown) {
+				prevInventoryDown = true;
 				exitViewfinder();
-				openAlbum(true); // 相册关闭后恢复取景器
+				openAlbum(true);
+				return; // 相册关闭后恢复取景器
 			}
 			prevInventoryDown = invDown;
-			if (rightPressed && !prevRightPressed) {
-				if (shiftDown) {
-					// 取景器内潜行+右键:退出取景器并打开镜头槽
-					exitViewfinder();
-					ClientPlayNetworking.send(new com.birdwatch.network.ModNetworking.OpenLensMenuPayload());
-				} else {
-					queueCapture();
-				}
-			}
 		}
 		prevRightPressed = rightPressed;
 
 		if (active) {
 			updateTargetDistance();
+			if (autoFocus && lens != null) {
+				setFocusDistance(focusMotor.tick(focusDistance, clamp(lastTargetDistance, MIN_FOCUS, MAX_FOCUS)));
+			}
 			pollParamKeys(mc);
 		}
 		if (captureFlashTicks > 0) {
@@ -268,6 +299,17 @@ public final class CameraSession {
 	}
 
 	public void enterViewfinder() {
+		if (minecraft.player == null || !minecraft.player.getMainHandItem().is(ModItems.CAMERA)) {
+			return;
+		}
+		dofConfigDirty = true;
+		dofReady = false;
+		dofErrorLogged = false;
+		focusMotor.reset(focusDistance);
+		prevInventoryDown = InputConstants.isKeyDown(minecraft.getWindow(),
+			KeyMappingHelper.getBoundKeyOf(minecraft.options.keyInventory).getValue());
+		scrollAccumulator = 0;
+		captureFlashTicks = 0;
 		ItemStack held = minecraft.player.getMainHandItem();
 		LensDefinition def = LensRegistry.byId(CameraItem.getLensId(held));
 		setLens(def);
@@ -290,6 +332,7 @@ public final class CameraSession {
 		active = value;
 		if (!value) {
 			captureQueued = false;
+			dofReady = false;
 		}
 	}
 
@@ -314,11 +357,13 @@ public final class CameraSession {
 	}
 
 	private void onLevelRenderEnd() {
+		if (!active || !PhotoStorage.ready()) return;
 		// 链 A:读主目标(上一帧完整颜色+深度)做景深,输出到私有目标
 		processDof();
 		if (captureQueued) {
 			captureQueued = false;
 			PhotoData data = snapshot();
+			var album = PhotoStorage.photosRoot();
 			BirdWatchMod.LOGGER.debug("[BirdWatch] 拍照:{}mm F{} 1/{} ISO{} 对焦{}m", data.focalLength, data.aperture,
 				shutterString(data.shutter), data.iso, (int) data.focusDistance);
 			// 任意拍照 → 第一次拍照成就(服务端触发器去重)
@@ -338,15 +383,15 @@ public final class CameraSession {
 				}
 			}
 			// 照片源 = dof_target(虚化处理后的画面本体,不含 UI)
-			if (dofTarget != null) {
-				Screenshot.takeScreenshot(dofTarget, image -> PhotoSaver.save(image, data));
+			if (dofReady) {
+				Screenshot.takeScreenshot(dofTarget, image -> PhotoSaver.save(image, data, album));
 			} else {
 				Screenshot.takeScreenshot(minecraft.gameRenderer.mainRenderTarget(),
-					image -> PhotoSaver.save(image, data));
+					image -> PhotoSaver.save(image, data, album));
 			}
 		}
 		// 直方图周期读回(取景器内)
-		if (active && --histogramTimer <= 0) {
+		if (--histogramTimer <= 0) {
 			histogramTimer = HISTOGRAM_INTERVAL;
 			Screenshot.takeScreenshot(minecraft.gameRenderer.mainRenderTarget(), image -> {
 				computeHistogram(image);
@@ -433,20 +478,32 @@ public final class CameraSession {
 			}
 			case PARAM_SHUTTER -> shutterIndex = clamp(shutterIndex + dir, 0, SHUTTERS.length - 1);
 			case PARAM_ISO -> isoIndex = clamp(isoIndex + dir, 0, ISOS.length - 1);
-			case PARAM_FOCUS -> {
-				double step = Math.max(0.5, focusDistance * 0.05);
-				double next = clamp(focusDistance + dir * step, MIN_FOCUS, MAX_FOCUS);
-				if (next != focusDistance) {
-					focusDistance = next;
-					dofConfigDirty = true;
+			case PARAM_AUTO -> {
+				boolean enabled = dir > 0;
+				if (enabled != autoFocus) {
+					autoFocus = enabled;
+					focusMotor.reset(focusDistance);
 				}
+			}
+			case PARAM_FOCUS -> {
+				if (autoFocus) return;
+				double step = Math.max(0.5, focusDistance * 0.05);
+				setFocusDistance(focusDistance + dir * step);
 			}
 			default -> {
 			}
 		}
 	}
 
-	/** 中心射线测距:目标距离(对焦参考),M2 将用于评分 */
+	private void setFocusDistance(double distance) {
+		double next = clamp(distance, MIN_FOCUS, MAX_FOCUS);
+		if (next != focusDistance) {
+			focusDistance = next;
+			dofConfigDirty = true;
+		}
+	}
+
+	/** 中心射线测距，同时用于手动对焦参考和连续自动对焦。 */
 	private void updateTargetDistance() {
 		Camera camera = minecraft.gameRenderer.mainCamera();
 		Vec3 start = camera.position();
@@ -454,10 +511,16 @@ public final class CameraSession {
 		Vec3 end = start.add(new Vec3(forward.x, forward.y, forward.z).scale(MAX_FOCUS));
 		BlockHitResult hit = minecraft.level.clipIncludingBorder(new ClipContext(
 			start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, minecraft.player));
-		if (hit.getType() == HitResult.Type.MISS) {
-			lastTargetDistance = MAX_FOCUS;
-		} else {
-			lastTargetDistance = start.distanceTo(hit.getLocation());
+		// 只测量遮挡方块前的活体，避免准星瞄准鸟时显示背景距离。
+		Vec3 limit = hit.getType() == HitResult.Type.MISS ? end : hit.getLocation();
+		lastTargetDistance = start.distanceTo(limit);
+		var bounds = new net.minecraft.world.phys.AABB(start, limit).inflate(0.1);
+		for (var entity : minecraft.level.getEntities(minecraft.player, bounds,
+				e -> e instanceof net.minecraft.world.entity.LivingEntity && e.isAlive() && !e.isSpectator())) {
+			var point = entity.getBoundingBox().clip(start, limit);
+			if (point.isPresent()) {
+				lastTargetDistance = Math.min(lastTargetDistance, start.distanceTo(point.get()));
+			}
 		}
 	}
 
@@ -498,6 +561,7 @@ public final class CameraSession {
 	 */
 	/** DoF 私有目标 ID(链 A 输出) */
 	private static final Identifier DOF_TARGET_ID = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "dof_target");
+	private boolean dofReady;
 	private boolean dofErrorLogged;
 	private net.minecraft.client.renderer.PostChain dofChain;
 	private com.mojang.blaze3d.pipeline.RenderTarget dofTarget;
@@ -511,6 +575,8 @@ public final class CameraSession {
 	 * 26.2 渲染管线在 HUD 前不写主目标深度,故必须在帧末读取。
 	 */
 	public void processDof() {
+		dofReady = false;
+		if (dofErrorLogged) return;
 		if (!active || lens == null) {
 			return;
 		}
@@ -523,6 +589,7 @@ public final class CameraSession {
 				lastRebuildEv = ev;
 			}
 			runChain(dofChain);
+			dofReady = true;
 		} catch (Exception e) {
 			if (!dofErrorLogged) {
 				dofErrorLogged = true;
@@ -533,7 +600,7 @@ public final class CameraSession {
 
 	/** 拷贝(帧末执行,由 GameRendererMixin 调用):把虚化结果从私有目标拷回主目标;返回是否执行了拷贝 */
 	public boolean blitDofToMain() {
-		if (!active || dofTarget == null || lens == null) {
+		if (!active || !dofReady || lens == null) {
 			return false;
 		}
 		try {
@@ -610,7 +677,7 @@ public final class CameraSession {
 		double zRev = (1 - zNdc) / 2;
 		// 曝光增益:2^EV,过曝泛白、欠曝变暗
 		float exposureScale = (float) clamp(Math.pow(2, exposureStops()), 0.05, 20.0);
-		String json = """
+		String json = String.format(java.util.Locale.ROOT, """
 			{
 				"passes": [{
 					"vertex_shader": "minecraft:core/screenquad",
@@ -631,7 +698,7 @@ public final class CameraSession {
 					]}
 				}]
 			}
-			""".formatted(zRev, (float) focalLength, aperture, focusDistance, exposureScale);
+			""", zRev, (float) focalLength, aperture, focusDistance, exposureScale);
 		net.minecraft.client.renderer.PostChainConfig config = net.minecraft.client.renderer.PostChainConfig.CODEC
 			.parse(com.mojang.serialization.JsonOps.INSTANCE, com.google.gson.JsonParser.parseString(json))
 			.getOrThrow();
@@ -649,7 +716,7 @@ public final class CameraSession {
 			dofConfigDirty = false;
 			BirdWatchMod.LOGGER.debug("[BirdWatch] DoF 链重建:{}mm F{} 对焦{}m 曝光{}EV", focalLength, aperture, (int) focusDistance, exposureStops());
 		} catch (net.minecraft.client.renderer.ShaderManager.CompilationException e) {
-			BirdWatchMod.LOGGER.error("[BirdWatch] DoF 链重建失败,保留旧链", e);
+			throw new IllegalStateException("DoF 链重建失败", e);
 		}
 	}
 
@@ -659,7 +726,7 @@ public final class CameraSession {
 		return minecraft.level.getLightEngine().getRawBrightness(camera.blockPosition(), minecraft.level.getSkyDarken());
 	}
 
-	/** 景深范围(米):[近,远],far 为 -1 表示无限远;对焦超出合焦能力时返回 null */
+	/** 景深范围(米):[近,远],far 为 -1 表示无限远;未装镜头时返回 null */
 	public double[] dofRange() {
 		if (lens == null) {
 			return null;
@@ -667,15 +734,9 @@ public final class CameraSession {
 		double f = focalLength;          // mm
 		double n = aperture;
 		double s = focusDistance * 1000; // m -> mm
-		double hyperfocal = f * f / (n * CIRCLE_OF_CONFUSION) + f;
-		if (hyperfocal <= s - f) {
-			return null; // 对焦距离超过超焦距:全部清晰
-		}
-		double near = hyperfocal * s / (hyperfocal + s - f) / 1000;
-		double far = hyperfocal * s / (hyperfocal - s - f) / 1000;
-		if (far <= 0) {
-			return new double[]{near, -1}; // 无限远
-		}
+		double h = f * f / (n * CIRCLE_OF_CONFUSION);
+		double near = h * s / (h + s - f) / 1000;
+		double far = s >= h + f ? -1 : h * s / (h - s + f) / 1000;
 		return new double[]{near, far};
 	}
 
@@ -689,7 +750,13 @@ public final class CameraSession {
 	}
 
 	public boolean isInFocus() {
-		return lastTargetDistance >= 0 && Math.abs(lastTargetDistance - focusDistance) < 1.0;
+		double[] range = dofRange();
+		return range != null && lastTargetDistance >= range[0]
+			&& (range[1] < 0 || lastTargetDistance <= range[1]);
+	}
+
+	public boolean isAutoFocus() {
+		return autoFocus;
 	}
 
 	public String[] hudLines() {
@@ -700,7 +767,8 @@ public final class CameraSession {
 			"[2] 光圈 F" + aperture,
 			"[3] 快门 1/" + shutterString(SHUTTERS[shutterIndex]),
 			"[4] ISO " + ISOS[isoIndex],
-			focusLine
+			focusLine,
+			"[6] 自动对焦 " + (autoFocus ? "开" : "关")
 		};
 	}
 

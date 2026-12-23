@@ -316,17 +316,17 @@
 			"bones": {
 				"neckLower": {
 					"rotation": {
-						"vector": [67.5, 0, 0]
+						"vector": [115, 0, 0]
 					}
 				},
 				"neckUpper": {
 					"rotation": {
-						"vector": [17.5, 0, 0]
+						"vector": [-120, 0, 0]
 					}
 				},
 				"head": {
 					"rotation": {
-						"vector": [-97.5, 0, 0]
+						"vector": [0, 0, 0]
 					}
 				},
 				"legLeft": {
@@ -373,17 +373,17 @@
 			"bones": {
 				"neckLower": {
 					"rotation": {
-						"vector": [67.5, 0, 0]
+						"vector": [130, 0, 0]
 					}
 				},
 				"neckUpper": {
 					"rotation": {
-						"vector": [17.5, 0, 0]
+						"vector": [-144, 0, 0]
 					}
 				},
 				"head": {
 					"rotation": {
-						"vector": [-97.5, 0, 0]
+						"vector": [9, 0, 0]
 					}
 				},
 				"legLeft": {

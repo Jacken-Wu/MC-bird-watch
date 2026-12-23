@@ -41,7 +41,7 @@ public final class SpeciesRegistry {
 		ModSounds.LITTLE_EGRET_HURT, ModSounds.LITTLE_EGRET_DEATH, ModSounds.LITTLE_EGRET_FLAP,
 		"little_egret",
 		List.of(Biomes.SWAMP, Biomes.MANGROVE_SWAMP, Biomes.RIVER, Biomes.BEACH),
-		12, 1, 3);
+		6, 1, 2);
 
 	/** 树麻雀(Passer montanus)—— 村落/聚落常见小鸟 */
 	public static final BirdSpecies SPARROW = new BirdSpecies(

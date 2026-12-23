@@ -73,6 +73,7 @@ public final class ViewfinderHud implements HudElement {
 		String[] lines = session.hudLines();
 		for (int i = 0; i < lines.length; i++) {
 			int color = session.getSelectedParam() == i ? COLOR_SELECTED : COLOR_NORMAL;
+			if (i == CameraSession.PARAM_FOCUS && session.isAutoFocus()) color = 0xFF858585;
 			g.text(font, lines[i], SIDE + 4, paramY, color);
 			paramY += 12;
 		}

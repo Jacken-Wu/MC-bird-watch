@@ -1,5 +1,11 @@
 {
 	"parent": "minecraft:item/generated",
+	"display": {
+		"fixed": {
+			"rotation": [0, 180, 0],
+			"scale": [1.5, 1.5, 1]
+		}
+	},
 	"textures": {
 		"layer0": "birdwatch:item/photo_print"
 	}

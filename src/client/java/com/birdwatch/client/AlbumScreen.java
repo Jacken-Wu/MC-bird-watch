@@ -1,6 +1,7 @@
 package com.birdwatch.client;
 
 import com.birdwatch.BirdWatchMod;
+import com.birdwatch.client.photo.PhotoCrop;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -19,7 +20,7 @@ import java.util.Map;
 
 /**
  * 相册屏幕(M1 雏形):照片网格(自适应窗口宽度)+ 详情页。
- * 缩略图用完整分辨率 NativeImage 注册纹理(M2 起做下采样优化)。
+ * 网格只缓存缩略图，详情页最多保留一张原图。
  */
 public class AlbumScreen extends Screen {
 	private static final int MAX_PHOTOS = 30;
@@ -33,10 +34,27 @@ public class AlbumScreen extends Screen {
 	/** 垂直方向缩略图下限(再小则行数已减无可减) */
 	private static final int THUMB_MIN = 40;
 
-	private final Map<String, Identifier> textureCache = new HashMap<>();
+	private record PhotoTexture(Identifier id, int width, int height) {
+		int[] fit(int maxW, int maxH) {
+			double scale = Math.min((double) maxW / width, (double) maxH / height);
+			return new int[]{Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale))};
+		}
+	}
+
+	@Override
+	public void removed() {
+		textureCache.values().forEach(t -> Minecraft.getInstance().getTextureManager().release(t.id()));
+		textureCache.clear();
+		super.removed();
+	}
+
+	private static final String DETAIL = "detail";
+	private final Map<String, PhotoTexture> textureCache = new HashMap<>();
 	private List<PhotoIndex.PhotoRecord> photos;
 	private PhotoIndex.PhotoRecord selected;
 	private int page;
+	// 从取景器打开时背包键仍按着，等松开后才接受下一次按下。
+	private boolean waitingForInventoryRelease = CameraSession.shouldResumeViewfinderAfterAlbum();
 	/** 自适应网格参数(init 时按窗口尺寸计算) */
 	private int thumb = MAX_THUMB;
 	private int rows = MAX_ROWS;
@@ -55,6 +73,10 @@ public class AlbumScreen extends Screen {
 	protected void init() {
 		super.init();
 		clearWidgets(); // 重建按钮前清空 children,避免重复注册
+		if (selected == null) {
+			PhotoTexture detail = textureCache.remove(DETAIL);
+			if (detail != null) Minecraft.getInstance().getTextureManager().release(detail.id());
+		}
 		photos = PhotoIndex.list();
 		if (photos.size() > MAX_PHOTOS) {
 			photos = photos.subList(0, MAX_PHOTOS);
@@ -83,7 +105,7 @@ public class AlbumScreen extends Screen {
 			CameraSession.clearResumeViewfinder(); // 打开印刷时先清标志,避免 AlbumScreen.onClose 误恢复取景器
 			Minecraft.getInstance().setScreenAndShow(
 				new com.birdwatch.client.handbook.PrintScreen(selected, AlbumScreen.this, resume));
-		}).bounds(this.width / 2 - 50, this.height - 50, 100, 20).build();
+		}).bounds(this.width / 2 - 15, this.height - 50, 100, 20).build();
 		// M2a:删除照片(大图详情页显示;印刷目录 photos/印刷/ 独立,不受影响)
 		deleteButton = Button.builder(Component.translatable("screen.birdwatch.album.delete"), b -> {
 			if (selected == null) {
@@ -97,16 +119,17 @@ public class AlbumScreen extends Screen {
 			}
 			selected = null;
 			init();
-		}).bounds(this.width / 2 - 160, this.height - 50, 60, 20).build();
+		}).bounds(this.width / 2 - 85, this.height - 50, 60, 20).build();
 		boolean paged = photos.size() > pageSize();
 		// visible/active 全部显式设置:隐藏按钮仍会被 isMouseOver 命中,
 		// 漏设 visible 会导致隐形按钮抢走同区域点击(关闭按钮被返回按钮遮挡的根因)
-		backButton.visible = false; // 仅大图页显示(drawDetail 中置 true)
-		closeButton.visible = true;
-		prevButton.visible = paged;
-		nextButton.visible = paged;
-		printButton.visible = false; // 仅大图页显示
-		deleteButton.visible = false; // 仅大图页显示
+		boolean detail = selected != null;
+		backButton.visible = detail;
+		closeButton.visible = !detail;
+		prevButton.visible = !detail && paged;
+		nextButton.visible = !detail && paged;
+		printButton.visible = detail;
+		deleteButton.visible = detail;
 		closeButton.active = true;
 		prevButton.active = page > 0;
 		nextButton.active = page < totalPages - 1;
@@ -182,7 +205,11 @@ public class AlbumScreen extends Screen {
 				int x = startX + (i % COLS) * (thumb + GAP);
 				int y = startY + (i / COLS) * (thumb + GAP);
 				// 26.2 blit 语义:(id, x1, y1, x2, y2, u0, u1, v0, v1),对角坐标 + UV 区间
-				graphics.blit(textureFor(pagePhotos.get(i)), x, y, x + thumb, y + thumb, 0.0f, 1.0f, 0.0f, 1.0f);
+				var texture = textureFor(pagePhotos.get(i));
+				int[] size = texture.fit(thumb, thumb);
+				x += (thumb - size[0]) / 2;
+				y += (thumb - size[1]) / 2;
+				graphics.blit(texture.id(), x, y, x + size[0], y + size[1], 0.0f, 1.0f, 0.0f, 1.0f);
 			}
 			// 悬停照片高亮(26.2 outline 语义:(x, y, width, height, color))
 			if (hoveredIndex >= 0) {
@@ -202,18 +229,12 @@ public class AlbumScreen extends Screen {
 
 	private void drawDetail(GuiGraphicsExtractor graphics, Minecraft minecraft) {
 		PhotoIndex.PhotoRecord record = selected;
-		int maxW = this.width - 60;
-		int maxH = this.height - 90;
-		// 按比例缩放显示
-		int imgW = maxW;
-		int imgH = maxW * 9 / 16;
-		if (imgH > maxH) {
-			imgH = maxH;
-			imgW = maxH * 16 / 9;
-		}
+		var texture = textureFor(record);
+		int[] size = texture.fit(width - 40, height - 118);
+		int imgW = size[0], imgH = size[1];
 		int x = this.width / 2 - imgW / 2;
 		int y = 34;
-		graphics.blit(textureFor(record), x, y, x + imgW, y + imgH, 0.0f, 1.0f, 0.0f, 1.0f);
+		graphics.blit(texture.id(), x, y, x + imgW, y + imgH, 0.0f, 1.0f, 0.0f, 1.0f);
 
 		// 参数行:光圈/快门/ISO/焦距(JSON 数值为 Double)
 		Object aperture = record.data().getOrDefault("aperture", "?");
@@ -239,31 +260,30 @@ public class AlbumScreen extends Screen {
 				}
 				String species = String.valueOf(m.get("species"));
 				Object score = m.get("score");
-				line.append(species).append(": ").append(score).append("分");
+				line.append(Component.translatable("handbook.birdwatch." + species + ".name").getString())
+					.append(": ").append(score instanceof Number n ? n.intValue() : score);
 			}
 			if (line.length() > 0) {
-				graphics.text(minecraft.font, Component.literal(line.toString()), x, y + imgH + 18, 0xFF88CCFF);
+				graphics.text(minecraft.font, Component.literal(minecraft.font.plainSubstrByWidth(line.toString(), width - 2 * x)), x, y + imgH + 18, 0xFF88CCFF);
 			}
 		}
-		backButton.setX(this.width / 2 - 50);
-		backButton.setY(this.height - 28);
-		backButton.visible = true;
-		closeButton.visible = false;
-		prevButton.visible = false;
-		nextButton.visible = false;
-		// 印刷按钮 + 删除按钮:详情页下方(删除在左,印刷在右)
-		deleteButton.setX(this.width / 2 - 160);
-		deleteButton.setY(this.height - 50);
-		deleteButton.visible = true;
-		deleteButton.active = true;
-		printButton.setX(this.width / 2 - 50);
-		printButton.setY(this.height - 50);
-		printButton.visible = true;
-		printButton.active = true;
+	}
+
+	@Override
+	public boolean keyReleased(net.minecraft.client.input.KeyEvent event) {
+		if (Minecraft.getInstance().options.keyInventory.matches(event)) {
+			waitingForInventoryRelease = false;
+		}
+		return super.keyReleased(event);
 	}
 
 	@Override
 	public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+		if (CameraSession.shouldResumeViewfinderAfterAlbum()
+				&& Minecraft.getInstance().options.keyInventory.matches(event)) {
+			if (!waitingForInventoryRelease) onClose();
+			return true;
+		}
 		// 大图页 ESC:层级返回网格页,而不是直接关闭相册
 		if (selected != null && event.isEscape()) {
 			selected = null;
@@ -319,22 +339,35 @@ public class AlbumScreen extends Screen {
 		}
 	}
 
-	private Identifier textureFor(PhotoIndex.PhotoRecord record) {
-		Identifier cached = textureCache.get(record.name());
+	private PhotoTexture textureFor(PhotoIndex.PhotoRecord record) {
+		boolean thumbnail = selected == null;
+		String key = thumbnail ? record.pngPath().toString() : DETAIL;
+		PhotoTexture cached = textureCache.get(key);
 		if (cached != null) {
 			return cached;
 		}
-		Identifier id = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "photo_" + record.name().hashCode());
+		Identifier id = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "photo_" + java.util.UUID.randomUUID());
 		try (InputStream in = Files.newInputStream(record.pngPath())) {
-			NativeImage image = NativeImage.read(in);
+			NativeImage image;
+			if (thumbnail) {
+				try (NativeImage original = NativeImage.read(in)) {
+					image = PhotoCrop.FULL.copy(original, 256, false);
+				}
+			} else {
+				image = NativeImage.read(in);
+			}
 			// 26.2 构造器自动 createTexture + upload;register 仅入查找表
 			Minecraft.getInstance().getTextureManager().register(id,
 				new DynamicTexture(() -> "birdwatch photo " + record.name(), image));
-			textureCache.put(record.name(), id);
+			var texture = new PhotoTexture(id, image.getWidth(), image.getHeight());
+			textureCache.put(key, texture);
+			return texture;
 		} catch (IOException e) {
 			BirdWatchMod.LOGGER.error("[BirdWatch] 无法加载照片纹理 {}", record.pngPath(), e);
 		}
-		return id;
+		var missing = new PhotoTexture(id, 1, 1);
+		textureCache.put(key, missing);
+		return missing;
 	}
 
 	private int hoveredIndex = -1;

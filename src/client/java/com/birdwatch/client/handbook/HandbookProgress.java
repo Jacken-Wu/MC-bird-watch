@@ -3,8 +3,6 @@ package com.birdwatch.client.handbook;
 import com.birdwatch.BirdWatchMod;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,7 +13,7 @@ import java.util.Map;
 
 /**
  * 图鉴进度持久化(客户端本地,休闲定位):
- * gameDir/birdwatch/handbook.json —— 每物种:解锁状态 + 槽位照片引用。
+ * 当前相册中的 handbook.json —— 每物种:解锁状态 + 槽位照片引用。
  * 最高分/档位由照片目录元数据实时推导(照片数据是共享数据源)。
  */
 public final class HandbookProgress {
@@ -32,7 +30,8 @@ public final class HandbookProgress {
 
 	public static void load() {
 		ENTRIES.clear();
-		Path file = Files.exists(file()) ? file() : legacyFile(); // 旧版位置回退
+		dirty = false;
+		Path file = file();
 		if (!Files.exists(file)) {
 			return;
 		}
@@ -103,25 +102,8 @@ public final class HandbookProgress {
 
 	/**
 	 * 图鉴进度文件:存当前世界照片根内(按世界分目录,多人各客户端独立)。
-	 * 旧版(世界分目录改造前)文件在 photos 根下,读取时回退。
 	 */
 	private static Path file() {
 		return com.birdwatch.client.photo.PhotoStorage.photosRoot().resolve("handbook.json");
-	}
-
-	/**
-	 * 旧版图鉴进度位置(兼容回退读取):
-	 * 旧版 file() 为 photosRoot().resolveSibling("handbook.json") ——
-	 * 单人时在 世界存档/birdwatch/handbook.json,多人时在 gameDir/birdwatch/handbook.json。
-	 */
-	private static Path legacyFile() {
-		Minecraft mc = Minecraft.getInstance();
-		if (mc.hasSingleplayerServer() && mc.getSingleplayerServer() != null) {
-			return mc.getSingleplayerServer().getWorldPath(
-				net.minecraft.world.level.storage.LevelResource.ROOT)
-				.resolve("birdwatch").resolve("handbook.json").normalize();
-		}
-		return FabricLoader.getInstance().getGameDir()
-			.resolve("birdwatch").resolve("handbook.json");
 	}
 }

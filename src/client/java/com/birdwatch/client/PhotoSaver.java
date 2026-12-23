@@ -27,10 +27,10 @@ public final class PhotoSaver {
 	private PhotoSaver() {
 	}
 
-	public static void save(NativeImage image, CameraSession.PhotoData data) {
+	public static void save(NativeImage image, CameraSession.PhotoData data, Path root) {
 		NativeImage cropped = cropViewfinder(image);
 		// M2a:有鸟的照片按主体鸟(得分最高)归档,无鸟 → 未收录/
-		Path dir = archiveDir(data);
+		Path dir = archiveDir(data, root);
 		try {
 			Files.createDirectories(dir);
 		} catch (IOException e) {
@@ -84,8 +84,7 @@ public final class PhotoSaver {
 	}
 
 	/** 归档目录:主体鸟 = 画面内得分最高者;无鸟 → 未收录/ */
-	private static Path archiveDir(CameraSession.PhotoData data) {
-		Path root = com.birdwatch.client.photo.PhotoStorage.photosRoot();
+	private static Path archiveDir(CameraSession.PhotoData data, Path root) {
 		if (data.birds().isEmpty()) {
 			return root.resolve("未收录");
 		}
