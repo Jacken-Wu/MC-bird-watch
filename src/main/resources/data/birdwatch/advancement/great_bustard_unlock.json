@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:photo_first",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/great_bustard_unlock"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.great_bustard_unlock.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.great_bustard_unlock.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "great_bustard",
+        "minScore": 60
+      }
+    }
+  }
+}

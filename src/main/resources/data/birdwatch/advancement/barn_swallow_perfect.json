@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:barn_swallow_excellent",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/barn_swallow_perfect"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.barn_swallow_perfect.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.barn_swallow_perfect.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "barn_swallow",
+        "minScore": 95
+      }
+    }
+  }
+}

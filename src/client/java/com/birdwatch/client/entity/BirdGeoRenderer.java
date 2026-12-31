@@ -15,7 +15,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 public class BirdGeoRenderer extends GeoEntityRenderer<BirdEntity, BirdRenderState> {
 	public BirdGeoRenderer(EntityRendererProvider.Context context, BirdSpecies species) {
 		super(context, new BirdGeoModel(species));
-		this.shadowRadius = 0.3F;
+		this.shadowRadius = species.width() * 0.6F;
 	}
 
 	@Override

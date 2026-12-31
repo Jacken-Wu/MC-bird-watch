@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier;
  * 鸟 GeckoLib 模型(M4a 泛化:按物种参数取资源)。
  * GeckoLib 5 资源约定:文件放 assets/<mod>/geckolib/{models,animations}/,
  * 返回的 Identifier 用剥前缀后的规范化键(<mod>:<前缀>)。
- * 资源前缀见 BirdSpecies.assetPrefix(美术未出稿时物种间可共享占位资源)。
+ * 每种鸟的模型、贴图和动作共用物种 id。
  */
 public class BirdGeoModel extends GeoModel<BirdEntity> {
 	private final BirdSpecies species;

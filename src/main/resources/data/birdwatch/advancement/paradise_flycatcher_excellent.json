@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:paradise_flycatcher_unlock",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/paradise_flycatcher_excellent"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.paradise_flycatcher_excellent.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.paradise_flycatcher_excellent.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "paradise_flycatcher",
+        "minScore": 80
+      }
+    }
+  }
+}

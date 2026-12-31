@@ -2,8 +2,8 @@ package com.birdwatch.bird;
 
 import com.birdwatch.BirdWatchMod;
 import com.birdwatch.entity.BirdEntity;
+import com.birdwatch.registry.ModSounds;
 import net.minecraft.resources.Identifier;
-import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.resources.ResourceKey;
 
@@ -13,7 +13,7 @@ import java.util.List;
  * 物种参数表(M4a:数据驱动重构核心)。
  *
  * 每个物种一条记录,实体 AI / 属性 / 刷新 / 音效 / 美术资源全部由此驱动;
- * 新增物种 = 新增一条记录 + 一个薄实体类 + 资源(lang / 成就 / 美术)。
+ * 新增物种可共用 BirdEntity，声音、模型、动画、贴图均以 id 命名。
  * 实例见 {@link SpeciesRegistry}。
  *
  * @param id              物种 id:实体注册 id、图鉴条目 key、成就触发器参数、lang key 前缀
@@ -33,25 +33,22 @@ import java.util.List;
  * @param scareWalk       行走惊扰距离
  * @param scareRun        奔跑惊扰距离
  * @param waterRange      湿地专属:寻水采样半径(格)
- * @param waterFlyThreshold 湿地专属:距水超过此值强制回水(格)
+ * @param waterFlyThreshold 水边鸟短程步行范围，超过此距离则飞回水边(格)
  * @param strollFlyChanceNearWater 湿地闲逛:近水时用飞的概率;非湿地:闲逛用飞的概率
- * @param strollFlyChanceExplore   湿地闲逛:80 格内无水探索飞行的概率;非湿地:同义
+ * @param strollFlyChanceExplore   湿地闲逛时，搜索范围内无水而改用飞行探索的概率
  * @param strollFlyMinDist 闲逛飞行距离下限(湿地探索 / 非湿地短途跳跃共用)
  * @param strollFlyMaxDist 闲逛飞行距离上限
- * @param forageNearWater  觅食目标是否要求水边(湿地觅食)
+ * @param foraging         觅食和换位方式，区分地面、水边、空中捕虫
  * @param alertTicksMin    警戒冻结时长下限(tick):中大体型鸟(白鹭)远距离警戒后多停几秒
  * @param alertTicksMax    警戒冻结时长上限(tick)
  * @param takeoffTicks     起飞快速扇翅时长(tick):大体型慢起飞、小体型瞬间离地
  * @param forageRestMin    觅食到点后低头啄食时长下限(tick):白鹭蹲守 vs 麻雀啄几下就走
  * @param forageRestMax    觅食到点后低头啄食时长上限(tick)
  * @param forageChanceDivider 觅食触发概率 1/N:白鹭低频蹲守(大 N),麻雀高频换点(小 N)
- * @param ambient          鸣叫(听声辨位音源)
- * @param scared           受惊叫(起飞时)
- * @param hurt             受伤
- * @param death            死亡
- * @param flap             扇翅(飞行中周期性)
- * @param assetPrefix      美术资源前缀:geckolib/{models,animations}/<前缀>.json 与
- *                         textures/entity/<前缀>.png;美术未出稿前可指向其他物种资源占位
+ * @param spawnBiomes      自然生成群系
+ * @param spawnWeight      群系中 AMBIENT 类别的相对权重
+ * @param spawnMinGroup    每群数量下限
+ * @param spawnMaxGroup    每群数量上限
  */
 public record BirdSpecies(
 	String id,
@@ -76,39 +73,54 @@ public record BirdSpecies(
 	float strollFlyChanceExplore,
 	double strollFlyMinDist,
 	double strollFlyMaxDist,
-	boolean forageNearWater,
+	Foraging foraging,
 	int alertTicksMin,
 	int alertTicksMax,
 	int takeoffTicks,
 	int forageRestMin,
 	int forageRestMax,
 	int forageChanceDivider,
-	SoundEvent ambient,
-	SoundEvent scared,
-	SoundEvent hurt,
-	SoundEvent death,
-	SoundEvent flap,
-	String assetPrefix,
 	List<ResourceKey<Biome>> spawnBiomes,
 	int spawnWeight,
 	int spawnMinGroup,
 	int spawnMaxGroup
 ) {
-	/** 栖息类型:决定行为集组合(湿地有水系行为;其余为通用觅食/闲逛) */
-	public enum Habitat { WETLAND, FOREST, GRASSLAND, VILLAGE }
+	/** 湿地涉禽可浅水停留，河岸鸟同样寻水，但只在干燥岸边落脚。 */
+	public enum Habitat { WETLAND, RIVERBANK, FOREST, GRASSLAND, VILLAGE }
+
+	public enum Foraging { GROUND, WATER_EDGE, AERIAL }
+
+	public boolean seeksWater() {
+		return habitat == Habitat.WETLAND || habitat == Habitat.RIVERBANK;
+	}
+
+	/** 林鸟整天以树冠为据点；村野鸟常下地觅食，休息时再找树。 */
+	public boolean prefersTrees(boolean resting) {
+		return habitat == Habitat.FOREST || (resting && habitat == Habitat.VILLAGE);
+	}
+
+	public boolean activeAt(long time) {
+		long dayTime = Math.floorMod(time, 24000L);
+		boolean night = dayTime >= 13000 && dayTime < 23000;
+		return diurnal != night;
+	}
+
+	public ModSounds.BirdSounds sounds() {
+		return ModSounds.forSpecies(this);
+	}
 
 	/** geckolib 模型 / 动画资源键(<mod>:<前缀>) */
 	public Identifier modelId() {
-		return Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, assetPrefix);
+		return Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, id);
 	}
 
 	/** 实体贴图资源键 */
 	public Identifier textureId() {
-		return Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "textures/entity/" + assetPrefix + ".png");
+		return Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "textures/entity/" + id + ".png");
 	}
 
 	/** 动画剪辑全名,如 idle → "animation.little_egret.idle"(动画 JSON 键须匹配) */
 	public String animationKey(String clip) {
-		return "animation." + assetPrefix + "." + clip;
+		return "animation." + id + "." + clip;
 	}
 }

@@ -1,0 +1,18 @@
+// ./gradlew --offline -I tools/check_album.gradle checkAlbum
+allprojects {
+	afterEvaluate {
+		def client = sourceSets.client.output + sourceSets.client.compileClasspath
+		def compileCheck = tasks.register("compileAlbumCheck", JavaCompile) {
+			source = files("tools/WorldAlbumCheck.java")
+			classpath = client
+			destinationDirectory = layout.buildDirectory.dir("checks/album")
+			options.encoding = "UTF-8"
+		}
+		tasks.register("checkAlbum", JavaExec) {
+			classpath = files(compileCheck) + client
+			workingDir = temporaryDir
+			mainClass = "com.birdwatch.client.photo.WorldAlbumCheck"
+			jvmArgs "-Djava.awt.headless=true", "-Dstdout.encoding=UTF-8"
+		}
+	}
+}

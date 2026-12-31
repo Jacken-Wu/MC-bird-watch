@@ -3,7 +3,9 @@ package com.birdwatch.registry;
 import com.birdwatch.BirdWatchMod;
 import com.birdwatch.bird.BirdSpecies;
 import com.birdwatch.bird.SpeciesRegistry;
+import com.birdwatch.camera.LensRegistry;
 import com.birdwatch.entity.BirdEntity;
+import com.birdwatch.entity.BirdSpawning;
 import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
 import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
@@ -32,6 +34,7 @@ import java.lang.reflect.Constructor;
  */
 public final class ModEntities {
 	public static void registerAll() {
+		BirdSpawning.register();
 		for (BirdSpecies species : SpeciesRegistry.all()) {
 			registerSpecies(species);
 		}
@@ -42,8 +45,7 @@ public final class ModEntities {
 		Class<T> clazz = (Class<T>) species.entityClass();
 		Identifier id = Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, species.id());
 		// 反射工厂:物种实体类构造器统一为 (EntityType, Level)
-		// 类别用 AMBIENT(独立容量池):CREATURE 与鸡猪牛羊共享每区块 10 只上限,
-		// 动物多时鸟无名额刷不出(实测踩坑);AMBIENT 池只装鸟,蝙蝠稀疏只因权重低
+		// 保留与蝙蝠共享的 AMBIENT 上限，避免常驻鸟群占用牛羊等 CREATURE 的名额。
 		EntityType<T> type = EntityType.Builder.of((EntityType.EntityFactory<T>) (entityType, level) -> {
 			try {
 				Constructor<T> ctor = clazz.getDeclaredConstructor(EntityType.class, Level.class);
@@ -53,7 +55,7 @@ public final class ModEntities {
 			}
 		}, MobCategory.AMBIENT)
 			.sized(species.width(), species.height())
-			.clientTrackingRange(10)
+			.clientTrackingRange(Math.ceilDiv(LensRegistry.MAX_RANGE, 16))
 			.build(ResourceKey.create(Registries.ENTITY_TYPE, id));
 
 		Registry.register(BuiltInRegistries.ENTITY_TYPE, id, type);

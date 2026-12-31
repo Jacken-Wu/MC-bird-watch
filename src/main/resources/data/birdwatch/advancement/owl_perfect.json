@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:owl_excellent",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/owl_perfect"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.owl_perfect.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.owl_perfect.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "owl",
+        "minScore": 95
+      }
+    }
+  }
+}

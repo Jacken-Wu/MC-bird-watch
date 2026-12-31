@@ -1,0 +1,29 @@
+{
+  "parent": "birdwatch:handbook_first",
+  "display": {
+    "icon": {
+      "id": "birdwatch:handbook",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/handbook_kingfisher"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.handbook_kingfisher.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.handbook_kingfisher.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "handbook_unlock": {
+      "trigger": "birdwatch:handbook_unlock",
+      "conditions": {
+        "species": "kingfisher"
+      }
+    }
+  }
+}

@@ -12,6 +12,9 @@ import java.util.stream.Collectors;
  * 镜头数据注册表。物品 ID 与镜头 ID 一一对应(birdwatch:lens_50mm ↔ "lens_50mm")。
  */
 public final class LensRegistry {
+	/** 最远拍摄距离（格），供对焦、识别、实体跟踪和显示共用。 */
+	public static final int MAX_RANGE = 200;
+
 	public static final List<LensDefinition> LENSES = List.of(
 		new LensDefinition("lens_24mm", "item.birdwatch.lens_24mm", LensDefinition.LensType.PRIME,
 			24, 24, 2.8f, 16f, true, 15),

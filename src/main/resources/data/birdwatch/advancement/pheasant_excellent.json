@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:pheasant_unlock",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/pheasant_excellent"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.pheasant_excellent.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.pheasant_excellent.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "pheasant",
+        "minScore": 80
+      }
+    }
+  }
+}

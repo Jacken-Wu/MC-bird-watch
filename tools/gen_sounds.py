@@ -1,24 +1,22 @@
 #!/usr/bin/env python3
-"""鸟音效程序化合成(M2b 白鹭 / M4a 麻雀、山雀)。
+"""鸟音效程序化合成。每种鸟有 3 个鸣叫、受惊及扑翼变体，2 个受伤和死亡变体。
 
 用 numpy/scipy 按物种合成叫声与扇翅风声,ffmpeg 编码 OGG。
 确定性种子 → 重复运行结果稳定,可迭代调参。
 
-依赖:Python 3.11 + numpy + scipy + ffmpeg(路径见 FFMPEG)。
-用法:python tools/gen_sounds.py
-输出:sounds/little_egret/、sounds/sparrow/、sounds/tit/ 各 13 个 ogg
-M6 真实录音采集后,直接替换同名文件即可,代码无需改动。
+依赖:Python 3.11 + numpy + scipy + ffmpeg (PATH 中，支持 libvorbis)。
+用法:python tools/gen_sounds.py [--new-only]  加参数时仅生成 0.2 新增的九种鸟。
 """
 
+import argparse
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import scipy.io.wavfile
 import scipy.signal
 
 SR = 44100
-FFMPEG = r"D:\files\chocolatey\bin\ffmpeg.exe"
 BASE = Path(__file__).resolve().parents[1] / "src" / "main" / "resources" / "assets" / "birdwatch" / "sounds"
 OUT_EGRET = BASE / "little_egret"
 OUT_SPARROW = BASE / "sparrow"
@@ -115,16 +113,16 @@ def flap_sound(seed, dur=0.20):
 
 
 def write_ogg(name, samples, out_dir):
-    """WAV 临时文件 → OGG vorbis(q4, 44.1k mono)→ 删除临时文件"""
+    """直接传单声道 PCM，固定 Ogg 流序号以便同版本 ffmpeg 重建相同文件。"""
     out_dir.mkdir(parents=True, exist_ok=True)
-    wav_path = out_dir / f"{name}.wav"
     ogg_path = out_dir / f"{name}.ogg"
-    scipy.io.wavfile.write(wav_path, SR, (samples * 32767).astype(np.int16))
     subprocess.run(
-        [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
-         "-i", str(wav_path), "-c:a", "libvorbis", "-q:a", "4", str(ogg_path)],
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+         "-fflags", "+bitexact", "-flags:a", "+bitexact",
+         "-c:a", "libvorbis", "-q:a", "4", str(ogg_path)],
+        input=(samples * 32767).astype("<i2").tobytes(),
         check=True)
-    wav_path.unlink()
     print(f"  {out_dir.name}/{ogg_path.name}  ({len(samples) / SR:.2f}s)")
 
 
@@ -245,8 +243,7 @@ def small_flap(seed, dur=0.12):
     return normalize(x, peak=0.35)
 
 
-def main():
-    print(f"生成音效 → {BASE}")
+def original_birds():
     # ── 白鹭:粗哑嘎叫(见 croak/hurt_sound/death_sound/flap_sound)──
     print("[little_egret]")
     write_ogg("ambient1", croak(280, 250, 2, 0.16, 0.10, 900, seed=1), OUT_EGRET)
@@ -296,7 +293,217 @@ def main():
     write_ogg("flap1", small_flap(seed=51, dur=0.10), OUT_TIT)
     write_ogg("flap2", small_flap(seed=52, dur=0.12), OUT_TIT)
     write_ogg("flap3", small_flap(seed=53, dur=0.11), OUT_TIT)
-    print("完成。M6 换真实录音时直接替换同名 ogg。")
+
+
+@dataclass(frozen=True)
+class Voice:
+    # 声带模型。谐波幅度从基频开始，气声频带为 Hz。高频小鸟控制响度，避免刺耳。
+    partials: tuple[float, ...]
+    breath: tuple[int, int]
+    roughness: float
+    peak: float
+    # 翼声参数：每拍秒数、风声中心频率、峰值
+    wing: tuple[float, int, float]
+
+
+VOICES = {
+    "skylark": Voice((1, .24, .08), (1700, 7000), .07, .37, (.12, 1700, .34)),
+    "kingfisher": Voice((1, .10), (3700, 8500), .04, .29, (.095, 2200, .31)),
+    "pheasant": Voice((.25, 1, .84, .64, .48, .28, .22, .15), (550, 3900), .39, .57, (.16, 750, .52)),
+    "paradise_flycatcher": Voice((1, .15, .04), (1400, 5200), .04, .36, (.14, 1500, .30)),
+    "owl": Voice((1, .07, .055, .02), (300, 1300), .06, .41, (.29, 450, .105)),
+    "magpie": Voice((.18, .8, 1, .52, .27), (1100, 5700), .59, .54, (.23, 980, .42)),
+    "barn_swallow": Voice((.83, .47, .18), (1500, 6500), .12, .39, (.11, 2000, .27)),
+    "red_crowned_crane": Voice((1, .64, .52, .32, .21, .12), (650, 4100), .16, .50, (.36, 480, .49)),
+    "great_bustard": Voice((1, .83, .57, .31, .20, .14, .09), (170, 1000), .26, .42, (.33, 390, .53)),
+}
+
+
+def wingbeat(voice, rng):
+    """一次下扑 + 较轻的回收。大鸟翼拍慢、风声低，林鸮的羽缘使风声很轻。"""
+    period, center, peak = voice.wing
+    n = round(period * rng.uniform(.91, 1.09) * SR)
+    t = np.linspace(0, 1, n)
+    down = np.exp(-((t - .28) / .145) ** 2)
+    up = np.exp(-((t - .72) / .13) ** 2)
+    noise = rng.standard_normal(n)
+    wind = bandpass(noise, center * .26, center * 1.35)
+    feathers = bandpass(noise, center * 1.5, center * 3.1)
+    x = (down + .36 * up) * wind + (.23 * down + .31 * up) * feathers
+    # 翅膀划破空气时的低频脉冲
+    x += .12 * np.sin(2 * np.pi * (110 + center / 26) * np.arange(n) / SR) * down
+    return normalize(x * np.sin(np.pi * t), peak)
+
+
+class Phrase:
+    """按音节写谱。每个音节有独立滑音曲线、气声、颤音、力度和前后留白。"""
+
+    def __init__(self, voice, rng):
+        self.voice = voice
+        self.rng = rng
+        self.pitch = rng.uniform(.95, 1.05)
+        self.parts = []
+
+    def note(self, ms, hz, gap=0, gain=1, trill=0, rasp=0):
+        n = round(ms * self.rng.uniform(.95, 1.05) * SR / 1000)
+        t = np.linspace(0, 1, n)
+        seconds = np.arange(n) / SR
+        v = self.voice
+        rough = v.roughness + rasp
+        # 音高按控制点连续滑动；低频抖动模拟气流不稳，快速抖动增加沙哑质感。
+        f = np.interp(t, np.linspace(0, 1, len(hz)), hz) * self.pitch * self.rng.uniform(.98, 1.02)
+        drift = self.rng.normal(size=round(ms / 7) + 2)
+        f *= 1 + (.004 + rough * .073) * np.interp(t, np.linspace(0, 1, len(drift)), drift)
+        f *= 1 + rough * .13 * self.rng.standard_normal(n)
+        f *= 1 + .008 * np.sin(2 * np.pi * 8.3 * seconds)
+        if trill:
+            f *= 1 + .033 * np.sin(2 * np.pi * trill * seconds)
+        phase = 2 * np.pi * np.cumsum(f) / SR
+        x = sum(vol * np.sin(i * phase) for i, vol in enumerate(v.partials, start=1))
+        air = bandpass(self.rng.standard_normal(n), *v.breath)
+        x += rough * air / np.std(air)
+        envelope = np.sin(np.pi * t) ** .74 * (1.25 - .66 * t)
+        if trill:
+            envelope *= .68 + .32 * np.sin(2 * np.pi * trill * seconds)
+        self.parts.append(normalize(x * envelope, gain * self.rng.uniform(.91, 1.05)))
+        if gap:
+            self.parts.append(np.zeros(round(gap * self.rng.uniform(.94, 1.06) * SR / 1000)))
+
+    def repeat(self, count, *args, **kwargs):
+        for _ in range(count):
+            self.note(*args, **kwargs)
+
+    def sound(self):
+        # 短反射保留尾音，避免短促音节听起来像纯电子提示音。
+        x = np.concatenate(self.parts)
+        delay = round(.034 * SR)
+        y = np.pad(x, (0, 2 * delay))
+        y[delay:delay + len(x)] += .09 * x
+        y[2 * delay:] += .035 * x
+        return normalize(y, self.voice.peak)
+
+
+def ambient(p, species, variant):
+    """在游戏中的短鸣片段。间隔单位 ms；每个音节的基频折线单位 Hz。"""
+    if species == "skylark":
+        # 连绵、不断换调的短花腔，夹两组快速颤音
+        p.note(110, [2100, 3900, 2600], 12)
+        p.repeat(3 + variant, 49, [3750, 2400, 2250], 20, .78)
+        p.note(130, [2000, 2520, 4100, 2900], 14, 1, 34)
+        p.note(79, [3300, 2200, 4100], 15)
+        p.repeat(5 - variant, 73, [1780, 3600, 2750], 19, .9)
+        p.note(137, [2950, 4310, 2180, 1900], trill=29)
+    elif species == "kingfisher":
+        # 短促高音，开头陡升，尾音稍降
+        p.repeat(variant, 179, [4800, 5650, 5600, 5460, 5050], 82 if variant > 1 else 0)
+    elif species == "pheasant":
+        # 雄雉两声短啼，接一阵翅膀拍击
+        p.note(184, [350, 615, 550, 475], 50, .92, 29)
+        p.note(302, [475, 690, 725, 565, 355], 100, 1, 23)
+        for i in range(3 + variant):
+            p.parts.append(wingbeat(p.voice, p.rng) * (.81 - .10 * i))
+    elif species == "paradise_flycatcher":
+        # 寿带反复的高低低三音节
+        for _ in range(2 if variant == 1 else 3):
+            p.note(65, [2450, 3200, 2900], 19, .85)
+            p.note(101, [2430, 2170, 1860], 33)
+            p.note(118, [2250, 2100, 1690], 52, .9)
+    elif species == "owl":
+        # 灰林鸮雄鸟的长呼声，停顿后短呼，再以一串颤音收尾
+        p.note(556, [372, 453, 470, 459, 426], 440 + variant * 57)
+        p.note(136, [368, 422, 405], 184, .65)
+        p.repeat(2 + variant % 2, 95, [395, 455, 411], 15, .86)
+        p.note(626, [432, 477, 467, 453, 426, 398, 355], gain=.97, trill=8)
+    elif species == "magpie":
+        # 强起音、带沙哑颗粒感的短促喳声
+        p.repeat(variant + 1, 94, [675, 1040, 870, 560], 49, 1, 55)
+        p.note(118, [755, 930, 560], trill=40)
+    elif species == "barn_swallow":
+        # 连续啁啾，末尾是迅速、机械般的颤响
+        p.note(92, [2100, 3100, 2450], 42)
+        p.repeat(variant + 1, 76, [1740, 3090, 2700, 1920], 23, .91)
+        p.note(136, [1800, 2300, 3700, 2500, 2900], 32)
+        p.repeat(5 + variant, 31, [1900, 1520], 14, .85, rasp=.18)
+        p.note(58, [2570, 3810], gain=.71)
+    elif species == "red_crowned_crane":
+        # 颤动的长号音；不同变体以单长音、短音接长音、长音接应答区分
+        if variant == 2:
+            p.note(230, [600, 947, 888], 100, .85)
+        p.note(766, [531, 800, 913, 947, 938, 914, 861, 646], trill=25)
+        if variant == 3:
+            p.note(359, [775, 1010, 930, 701], gain=.90, trill=29)
+    elif species == "great_bustard":
+        # 低沉的喉囊鼓鸣，留出间隔
+        if variant > 1:
+            p.note(286, [91, 124, 112, 88], 164 + variant * 49, .82)
+        p.note(348, [98, 123, 117, 112, 79])
+
+
+def alarm(p, species, variant):
+    if species == "skylark":
+        p.repeat(2 + variant, 85, [3100, 4400, 2150, 3820], 32, rasp=.22)
+    elif species == "kingfisher":
+        p.repeat(3 + variant, 92, [5450, 6200, 4690], 43, rasp=.11)
+    elif species == "pheasant":
+        for _ in range(1 + variant):
+            p.note(87, [590, 812, 572], 19, .85)
+            p.note(108, [690, 602, 365], 66, 1, 42)
+    elif species == "paradise_flycatcher":
+        for _ in range(1 + variant):
+            p.note(72, [2800, 3200, 2300], 18, .71, rasp=.35)
+            p.note(142, [2300, 1860, 1530], 87, 1, 37, .48)
+    elif species == "owl":
+        p.note(118, [915, 1530, 1180], 38, .87, rasp=.28)
+        p.note(233 + 32 * variant, [1120, 1545, 1440, 1040, 640], trill=27, rasp=.39)
+    elif species == "magpie":
+        p.repeat(5 + variant, 81, [785, 1190, 875, 600], 24, 1, 72, .11)
+    elif species == "barn_swallow":
+        p.repeat(1 + variant, 122, [2010, 3230, 4010, 3600], 58, 1, 20, .14)
+    elif species == "red_crowned_crane":
+        p.repeat(1 + variant, 228, [731, 1190, 1085, 715], 95, 1, 30, .17)
+    elif species == "great_bustard":
+        p.repeat(1 if variant == 1 else 2, 184, [147, 264, 216, 139, 107], 134, 1, 31, .33)
+
+
+# 受伤与死亡的下滑音沿用各物种的声线，起始频率、时值及颤速与体型和鸣声相配。
+DISTRESS = {
+    "skylark": (3760, 149, 32), "kingfisher": (5600, 131, 0),
+    "pheasant": (660, 235, 35), "paradise_flycatcher": (2850, 169, 18),
+    "owl": (1070, 250, 14), "magpie": (1080, 147, 54),
+    "barn_swallow": (3150, 139, 37), "red_crowned_crane": (1060, 310, 25),
+    "great_bustard": (229, 231, 29),
+}
+
+
+def synthesize(species, event, variant, seed):
+    p = Phrase(VOICES[species], np.random.default_rng(seed))
+    if event == "flap":
+        return wingbeat(p.voice, p.rng)
+    if event == "ambient":
+        ambient(p, species, variant)
+    elif event == "scared":
+        alarm(p, species, variant)
+    else:
+        f, ms, trill = DISTRESS[species]
+        if event == "hurt":
+            p.note(ms, [f * .86, f * 1.18, f * .87, f * .62], trill=trill, rasp=.32)
+        elif event == "death":
+            p.note(ms, [f, f * .83, f * .72], 72, 1, trill, .24)
+            p.note(ms * 1.9, [f * .78, f * .72, f * .54, f * .43], gain=.66, trill=trill, rasp=.43)
+    return p.sound()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--new-only", action="store_true", help="保留白鹭、麻雀和山雀的原有文件")
+    if not parser.parse_args().new_only:
+        original_birds()
+    variants = {"ambient": 3, "scared": 3, "hurt": 2, "death": 2, "flap": 3}
+    for i, species in enumerate(VOICES, start=1):
+        for j, (event, count) in enumerate(variants.items()):
+            for variant in range(1, count + 1):
+                samples = synthesize(species, event, variant, i * 100 + j * 10 + variant)
+                write_ogg(f"{event}{variant}", samples, BASE / species)
 
 
 if __name__ == "__main__":

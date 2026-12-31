@@ -2,7 +2,10 @@
   "parent": "birdwatch:photo_first",
   "display": {
     "icon": {
-      "id": "birdwatch:camera"
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/little_egret_unlock"
+      }
     },
     "title": {
       "translate": "advancements.birdwatch.little_egret_unlock.title"

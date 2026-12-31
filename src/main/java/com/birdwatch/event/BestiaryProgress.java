@@ -1,11 +1,13 @@
 package com.birdwatch.event;
 
 import com.birdwatch.BirdWatchMod;
+import com.birdwatch.advancement.BestiaryProgressTrigger;
 import com.birdwatch.bird.BestiaryRegistry;
 import com.mojang.serialization.Codec;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentTarget;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -20,37 +22,45 @@ import java.util.Set;
  */
 public final class BestiaryProgress {
 	/** 已解锁生物 id 集合(持久化附件) */
-	private static final AttachmentType<Set<String>> UNLOCKED = AttachmentRegistry.createPersistent(
-		Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "bestiary_unlocked"),
-		Codec.STRING.listOf().xmap(HashSet::new, List::copyOf));
+	private static final AttachmentType<Set<String>> UNLOCKED = AttachmentRegistry.<Set<String>>builder()
+		.persistent(Codec.STRING.listOf().xmap(Set::copyOf, List::copyOf))
+		.copyOnDeath()
+		.buildAndRegister(Identifier.fromNamespaceAndPath(BirdWatchMod.MOD_ID, "bestiary_unlocked"));
 
 	private BestiaryProgress() {
 	}
 
-	/** 拍照解锁:仅接受生物图鉴清单内的 id;重复解锁幂等;集齐全部 → 全图鉴成就 */
+	/** 在读取玩家存档前注册附件。已有图鉴登录时补发已达成的档位。 */
+	public static void register() {
+		ServerPlayerEvents.JOIN.register(player -> award(player, unlockedOf(player).size()));
+	}
+
+	private static void award(ServerPlayer player, int count) {
+		BestiaryProgressTrigger.INSTANCE.fire(player, BestiaryRegistry.completionPercent(count));
+	}
+
+	/** 只接受图鉴中的物种，重复拍摄不增加进度。 */
 	public static void unlock(ServerPlayer player, String entityId) {
 		if (BestiaryRegistry.typeOf(entityId).isEmpty()) {
 			BirdWatchMod.LOGGER.debug("[BirdWatch] 生物图鉴:忽略未知实体 {}", entityId);
 			return;
 		}
 		AttachmentTarget target = (AttachmentTarget) player;
-		Set<String> unlocked = target.getAttached(UNLOCKED);
-		if (unlocked == null) {
-			unlocked = new HashSet<>();
-			target.setAttached(UNLOCKED, unlocked);
-		}
-		if (unlocked.add(entityId)) {
-			BirdWatchMod.LOGGER.info("[BirdWatch] {} 解锁生物图鉴条目 {}", player.getName().getString(), entityId);
-			// 全部收录 → 全生物图鉴成就(服务端触发器去重)
-			if (unlocked.size() >= BestiaryRegistry.allIds().size()) {
-				com.birdwatch.advancement.BestiaryFullTrigger.INSTANCE.fire(player);
-			}
-		}
+		Set<String> saved = target.getAttached(UNLOCKED);
+		if (saved != null && saved.contains(entityId)) return;
+		Set<String> updated = saved == null ? new HashSet<>() : new HashSet<>(saved);
+		updated.add(entityId);
+		target.setAttached(UNLOCKED, Set.copyOf(updated));
+		BirdWatchMod.LOGGER.info("[BirdWatch] {} 解锁生物图鉴条目 {}", player.getName().getString(), entityId);
+		award(player, unlockedOf(player).size());
 	}
 
-	/** 玩家已解锁的生物 id 集合(空集安全) */
+	/** 仅统计当前版本仍在图鉴中的条目，保留存档中的历史 ID。 */
 	public static Set<String> unlockedOf(ServerPlayer player) {
 		Set<String> unlocked = ((AttachmentTarget) player).getAttached(UNLOCKED);
-		return unlocked != null ? unlocked : Set.of();
+		if (unlocked == null) return Set.of();
+		Set<String> current = new HashSet<>(BestiaryRegistry.allIds());
+		current.retainAll(unlocked);
+		return Set.copyOf(current);
 	}
 }

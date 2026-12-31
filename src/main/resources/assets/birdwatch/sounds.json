@@ -112,5 +112,347 @@
 			{ "name": "birdwatch:tit/flap2" },
 			{ "name": "birdwatch:tit/flap3" }
 		]
+	},
+	"skylark_ambient": {
+		"subtitle": "subtitles.birdwatch.skylark_ambient",
+		"sounds": [
+			{ "name": "birdwatch:skylark/ambient1" },
+			{ "name": "birdwatch:skylark/ambient2" },
+			{ "name": "birdwatch:skylark/ambient3" }
+		]
+	},
+	"skylark_scared": {
+		"subtitle": "subtitles.birdwatch.skylark_scared",
+		"sounds": [
+			{ "name": "birdwatch:skylark/scared1" },
+			{ "name": "birdwatch:skylark/scared2" },
+			{ "name": "birdwatch:skylark/scared3" }
+		]
+	},
+	"skylark_hurt": {
+		"subtitle": "subtitles.birdwatch.skylark_hurt",
+		"sounds": [
+			{ "name": "birdwatch:skylark/hurt1" },
+			{ "name": "birdwatch:skylark/hurt2" }
+		]
+	},
+	"skylark_death": {
+		"subtitle": "subtitles.birdwatch.skylark_death",
+		"sounds": [
+			{ "name": "birdwatch:skylark/death1" },
+			{ "name": "birdwatch:skylark/death2" }
+		]
+	},
+	"skylark_flap": {
+		"subtitle": "subtitles.birdwatch.skylark_flap",
+		"sounds": [
+			{ "name": "birdwatch:skylark/flap1" },
+			{ "name": "birdwatch:skylark/flap2" },
+			{ "name": "birdwatch:skylark/flap3" }
+		]
+	},
+	"kingfisher_ambient": {
+		"subtitle": "subtitles.birdwatch.kingfisher_ambient",
+		"sounds": [
+			{ "name": "birdwatch:kingfisher/ambient1" },
+			{ "name": "birdwatch:kingfisher/ambient2" },
+			{ "name": "birdwatch:kingfisher/ambient3" }
+		]
+	},
+	"kingfisher_scared": {
+		"subtitle": "subtitles.birdwatch.kingfisher_scared",
+		"sounds": [
+			{ "name": "birdwatch:kingfisher/scared1" },
+			{ "name": "birdwatch:kingfisher/scared2" },
+			{ "name": "birdwatch:kingfisher/scared3" }
+		]
+	},
+	"kingfisher_hurt": {
+		"subtitle": "subtitles.birdwatch.kingfisher_hurt",
+		"sounds": [
+			{ "name": "birdwatch:kingfisher/hurt1" },
+			{ "name": "birdwatch:kingfisher/hurt2" }
+		]
+	},
+	"kingfisher_death": {
+		"subtitle": "subtitles.birdwatch.kingfisher_death",
+		"sounds": [
+			{ "name": "birdwatch:kingfisher/death1" },
+			{ "name": "birdwatch:kingfisher/death2" }
+		]
+	},
+	"kingfisher_flap": {
+		"subtitle": "subtitles.birdwatch.kingfisher_flap",
+		"sounds": [
+			{ "name": "birdwatch:kingfisher/flap1" },
+			{ "name": "birdwatch:kingfisher/flap2" },
+			{ "name": "birdwatch:kingfisher/flap3" }
+		]
+	},
+	"pheasant_ambient": {
+		"subtitle": "subtitles.birdwatch.pheasant_ambient",
+		"sounds": [
+			{ "name": "birdwatch:pheasant/ambient1" },
+			{ "name": "birdwatch:pheasant/ambient2" },
+			{ "name": "birdwatch:pheasant/ambient3" }
+		]
+	},
+	"pheasant_scared": {
+		"subtitle": "subtitles.birdwatch.pheasant_scared",
+		"sounds": [
+			{ "name": "birdwatch:pheasant/scared1" },
+			{ "name": "birdwatch:pheasant/scared2" },
+			{ "name": "birdwatch:pheasant/scared3" }
+		]
+	},
+	"pheasant_hurt": {
+		"subtitle": "subtitles.birdwatch.pheasant_hurt",
+		"sounds": [
+			{ "name": "birdwatch:pheasant/hurt1" },
+			{ "name": "birdwatch:pheasant/hurt2" }
+		]
+	},
+	"pheasant_death": {
+		"subtitle": "subtitles.birdwatch.pheasant_death",
+		"sounds": [
+			{ "name": "birdwatch:pheasant/death1" },
+			{ "name": "birdwatch:pheasant/death2" }
+		]
+	},
+	"pheasant_flap": {
+		"subtitle": "subtitles.birdwatch.pheasant_flap",
+		"sounds": [
+			{ "name": "birdwatch:pheasant/flap1" },
+			{ "name": "birdwatch:pheasant/flap2" },
+			{ "name": "birdwatch:pheasant/flap3" }
+		]
+	},
+	"paradise_flycatcher_ambient": {
+		"subtitle": "subtitles.birdwatch.paradise_flycatcher_ambient",
+		"sounds": [
+			{ "name": "birdwatch:paradise_flycatcher/ambient1" },
+			{ "name": "birdwatch:paradise_flycatcher/ambient2" },
+			{ "name": "birdwatch:paradise_flycatcher/ambient3" }
+		]
+	},
+	"paradise_flycatcher_scared": {
+		"subtitle": "subtitles.birdwatch.paradise_flycatcher_scared",
+		"sounds": [
+			{ "name": "birdwatch:paradise_flycatcher/scared1" },
+			{ "name": "birdwatch:paradise_flycatcher/scared2" },
+			{ "name": "birdwatch:paradise_flycatcher/scared3" }
+		]
+	},
+	"paradise_flycatcher_hurt": {
+		"subtitle": "subtitles.birdwatch.paradise_flycatcher_hurt",
+		"sounds": [
+			{ "name": "birdwatch:paradise_flycatcher/hurt1" },
+			{ "name": "birdwatch:paradise_flycatcher/hurt2" }
+		]
+	},
+	"paradise_flycatcher_death": {
+		"subtitle": "subtitles.birdwatch.paradise_flycatcher_death",
+		"sounds": [
+			{ "name": "birdwatch:paradise_flycatcher/death1" },
+			{ "name": "birdwatch:paradise_flycatcher/death2" }
+		]
+	},
+	"paradise_flycatcher_flap": {
+		"subtitle": "subtitles.birdwatch.paradise_flycatcher_flap",
+		"sounds": [
+			{ "name": "birdwatch:paradise_flycatcher/flap1" },
+			{ "name": "birdwatch:paradise_flycatcher/flap2" },
+			{ "name": "birdwatch:paradise_flycatcher/flap3" }
+		]
+	},
+	"owl_ambient": {
+		"subtitle": "subtitles.birdwatch.owl_ambient",
+		"sounds": [
+			{ "name": "birdwatch:owl/ambient1" },
+			{ "name": "birdwatch:owl/ambient2" },
+			{ "name": "birdwatch:owl/ambient3" }
+		]
+	},
+	"owl_scared": {
+		"subtitle": "subtitles.birdwatch.owl_scared",
+		"sounds": [
+			{ "name": "birdwatch:owl/scared1" },
+			{ "name": "birdwatch:owl/scared2" },
+			{ "name": "birdwatch:owl/scared3" }
+		]
+	},
+	"owl_hurt": {
+		"subtitle": "subtitles.birdwatch.owl_hurt",
+		"sounds": [
+			{ "name": "birdwatch:owl/hurt1" },
+			{ "name": "birdwatch:owl/hurt2" }
+		]
+	},
+	"owl_death": {
+		"subtitle": "subtitles.birdwatch.owl_death",
+		"sounds": [
+			{ "name": "birdwatch:owl/death1" },
+			{ "name": "birdwatch:owl/death2" }
+		]
+	},
+	"owl_flap": {
+		"subtitle": "subtitles.birdwatch.owl_flap",
+		"sounds": [
+			{ "name": "birdwatch:owl/flap1" },
+			{ "name": "birdwatch:owl/flap2" },
+			{ "name": "birdwatch:owl/flap3" }
+		]
+	},
+	"magpie_ambient": {
+		"subtitle": "subtitles.birdwatch.magpie_ambient",
+		"sounds": [
+			{ "name": "birdwatch:magpie/ambient1" },
+			{ "name": "birdwatch:magpie/ambient2" },
+			{ "name": "birdwatch:magpie/ambient3" }
+		]
+	},
+	"magpie_scared": {
+		"subtitle": "subtitles.birdwatch.magpie_scared",
+		"sounds": [
+			{ "name": "birdwatch:magpie/scared1" },
+			{ "name": "birdwatch:magpie/scared2" },
+			{ "name": "birdwatch:magpie/scared3" }
+		]
+	},
+	"magpie_hurt": {
+		"subtitle": "subtitles.birdwatch.magpie_hurt",
+		"sounds": [
+			{ "name": "birdwatch:magpie/hurt1" },
+			{ "name": "birdwatch:magpie/hurt2" }
+		]
+	},
+	"magpie_death": {
+		"subtitle": "subtitles.birdwatch.magpie_death",
+		"sounds": [
+			{ "name": "birdwatch:magpie/death1" },
+			{ "name": "birdwatch:magpie/death2" }
+		]
+	},
+	"magpie_flap": {
+		"subtitle": "subtitles.birdwatch.magpie_flap",
+		"sounds": [
+			{ "name": "birdwatch:magpie/flap1" },
+			{ "name": "birdwatch:magpie/flap2" },
+			{ "name": "birdwatch:magpie/flap3" }
+		]
+	},
+	"barn_swallow_ambient": {
+		"subtitle": "subtitles.birdwatch.barn_swallow_ambient",
+		"sounds": [
+			{ "name": "birdwatch:barn_swallow/ambient1" },
+			{ "name": "birdwatch:barn_swallow/ambient2" },
+			{ "name": "birdwatch:barn_swallow/ambient3" }
+		]
+	},
+	"barn_swallow_scared": {
+		"subtitle": "subtitles.birdwatch.barn_swallow_scared",
+		"sounds": [
+			{ "name": "birdwatch:barn_swallow/scared1" },
+			{ "name": "birdwatch:barn_swallow/scared2" },
+			{ "name": "birdwatch:barn_swallow/scared3" }
+		]
+	},
+	"barn_swallow_hurt": {
+		"subtitle": "subtitles.birdwatch.barn_swallow_hurt",
+		"sounds": [
+			{ "name": "birdwatch:barn_swallow/hurt1" },
+			{ "name": "birdwatch:barn_swallow/hurt2" }
+		]
+	},
+	"barn_swallow_death": {
+		"subtitle": "subtitles.birdwatch.barn_swallow_death",
+		"sounds": [
+			{ "name": "birdwatch:barn_swallow/death1" },
+			{ "name": "birdwatch:barn_swallow/death2" }
+		]
+	},
+	"barn_swallow_flap": {
+		"subtitle": "subtitles.birdwatch.barn_swallow_flap",
+		"sounds": [
+			{ "name": "birdwatch:barn_swallow/flap1" },
+			{ "name": "birdwatch:barn_swallow/flap2" },
+			{ "name": "birdwatch:barn_swallow/flap3" }
+		]
+	},
+	"red_crowned_crane_ambient": {
+		"subtitle": "subtitles.birdwatch.red_crowned_crane_ambient",
+		"sounds": [
+			{ "name": "birdwatch:red_crowned_crane/ambient1" },
+			{ "name": "birdwatch:red_crowned_crane/ambient2" },
+			{ "name": "birdwatch:red_crowned_crane/ambient3" }
+		]
+	},
+	"red_crowned_crane_scared": {
+		"subtitle": "subtitles.birdwatch.red_crowned_crane_scared",
+		"sounds": [
+			{ "name": "birdwatch:red_crowned_crane/scared1" },
+			{ "name": "birdwatch:red_crowned_crane/scared2" },
+			{ "name": "birdwatch:red_crowned_crane/scared3" }
+		]
+	},
+	"red_crowned_crane_hurt": {
+		"subtitle": "subtitles.birdwatch.red_crowned_crane_hurt",
+		"sounds": [
+			{ "name": "birdwatch:red_crowned_crane/hurt1" },
+			{ "name": "birdwatch:red_crowned_crane/hurt2" }
+		]
+	},
+	"red_crowned_crane_death": {
+		"subtitle": "subtitles.birdwatch.red_crowned_crane_death",
+		"sounds": [
+			{ "name": "birdwatch:red_crowned_crane/death1" },
+			{ "name": "birdwatch:red_crowned_crane/death2" }
+		]
+	},
+	"red_crowned_crane_flap": {
+		"subtitle": "subtitles.birdwatch.red_crowned_crane_flap",
+		"sounds": [
+			{ "name": "birdwatch:red_crowned_crane/flap1" },
+			{ "name": "birdwatch:red_crowned_crane/flap2" },
+			{ "name": "birdwatch:red_crowned_crane/flap3" }
+		]
+	},
+	"great_bustard_ambient": {
+		"subtitle": "subtitles.birdwatch.great_bustard_ambient",
+		"sounds": [
+			{ "name": "birdwatch:great_bustard/ambient1" },
+			{ "name": "birdwatch:great_bustard/ambient2" },
+			{ "name": "birdwatch:great_bustard/ambient3" }
+		]
+	},
+	"great_bustard_scared": {
+		"subtitle": "subtitles.birdwatch.great_bustard_scared",
+		"sounds": [
+			{ "name": "birdwatch:great_bustard/scared1" },
+			{ "name": "birdwatch:great_bustard/scared2" },
+			{ "name": "birdwatch:great_bustard/scared3" }
+		]
+	},
+	"great_bustard_hurt": {
+		"subtitle": "subtitles.birdwatch.great_bustard_hurt",
+		"sounds": [
+			{ "name": "birdwatch:great_bustard/hurt1" },
+			{ "name": "birdwatch:great_bustard/hurt2" }
+		]
+	},
+	"great_bustard_death": {
+		"subtitle": "subtitles.birdwatch.great_bustard_death",
+		"sounds": [
+			{ "name": "birdwatch:great_bustard/death1" },
+			{ "name": "birdwatch:great_bustard/death2" }
+		]
+	},
+	"great_bustard_flap": {
+		"subtitle": "subtitles.birdwatch.great_bustard_flap",
+		"sounds": [
+			{ "name": "birdwatch:great_bustard/flap1" },
+			{ "name": "birdwatch:great_bustard/flap2" },
+			{ "name": "birdwatch:great_bustard/flap3" }
+		]
 	}
 }

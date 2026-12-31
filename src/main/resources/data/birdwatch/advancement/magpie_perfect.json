@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:magpie_excellent",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/magpie_perfect"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.magpie_perfect.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.magpie_perfect.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "magpie",
+        "minScore": 95
+      }
+    }
+  }
+}

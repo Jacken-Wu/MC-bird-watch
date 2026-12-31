@@ -1,8 +1,10 @@
 package com.birdwatch;
 
+import com.birdwatch.advancement.BestiaryProgressTrigger;
 import com.birdwatch.advancement.HandbookUnlockTrigger;
 import com.birdwatch.advancement.PhotoRatedTrigger;
 import com.birdwatch.config.BirdWatchConfig;
+import com.birdwatch.event.BestiaryProgress;
 import com.birdwatch.event.HandbookHandler;
 import com.birdwatch.network.ModNetworking;
 import com.birdwatch.registry.ModEntities;
@@ -29,6 +31,7 @@ public class BirdWatchMod implements ModInitializer {
 		ModEntities.registerAll();
 		HandbookHandler.register();
 		registerAdvancementTriggers();
+		BestiaryProgress.register();
 		LOGGER.info("[BirdWatch] 观鸟模组初始化完成 (debug={})", BirdWatchConfig.debug);
 	}
 
@@ -41,6 +44,6 @@ public class BirdWatchMod implements ModInitializer {
 		Registry.register(net.minecraft.core.registries.BuiltInRegistries.TRIGGER_TYPES,
 			Identifier.fromNamespaceAndPath(MOD_ID, "photo_taken"), com.birdwatch.advancement.PhotoTakenTrigger.INSTANCE);
 		Registry.register(net.minecraft.core.registries.BuiltInRegistries.TRIGGER_TYPES,
-			Identifier.fromNamespaceAndPath(MOD_ID, "bestiary_full"), com.birdwatch.advancement.BestiaryFullTrigger.INSTANCE);
+			Identifier.fromNamespaceAndPath(MOD_ID, "bestiary_full"), BestiaryProgressTrigger.INSTANCE);
 	}
 }

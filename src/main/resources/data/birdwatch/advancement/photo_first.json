@@ -1,7 +1,10 @@
 {
 	"display": {
 		"icon": {
-			"id": "birdwatch:camera"
+			"id": "birdwatch:camera",
+			"components": {
+				"minecraft:item_model": "birdwatch:advancement/photo_first"
+			}
 		},
 		"title": {
 			"translate": "advancements.birdwatch.photo_first.title"
@@ -12,7 +15,8 @@
 		"frame": "task",
 		"show_toast": true,
 		"announce_to_chat": true,
-		"hidden": false
+		"hidden": false,
+		"background": "birdwatch:gui/advancements/backgrounds/forest"
 	},
 	"criteria": {
 		"photo_taken": {

@@ -49,7 +49,7 @@ public final class CameraSession {
 	/** ISO 档位 */
 	public static final int[] ISOS = {100, 200, 400, 800, 1600, 3200, 6400, 12800};
 	private static final double MIN_FOCUS = 2.0;
-	private static final double MAX_FOCUS = 200.0;
+	private static final double MAX_FOCUS = LensRegistry.MAX_RANGE;
 	/** 基准视角:24mm = 1x 放大倍率(用户约定) */
 	private static final double BASE_FOCAL = 24.0;
 	private static final double BASE_FOV = 70.0;

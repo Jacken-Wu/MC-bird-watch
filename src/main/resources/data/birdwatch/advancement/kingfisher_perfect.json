@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:kingfisher_excellent",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/kingfisher_perfect"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.kingfisher_perfect.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.kingfisher_perfect.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "kingfisher",
+        "minScore": 95
+      }
+    }
+  }
+}

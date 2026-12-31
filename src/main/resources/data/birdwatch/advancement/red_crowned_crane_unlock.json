@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:photo_first",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/red_crowned_crane_unlock"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.red_crowned_crane_unlock.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.red_crowned_crane_unlock.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "red_crowned_crane",
+        "minScore": 60
+      }
+    }
+  }
+}

@@ -2,7 +2,10 @@
   "parent": "birdwatch:handbook_first",
   "display": {
     "icon": {
-      "id": "birdwatch:handbook"
+      "id": "birdwatch:handbook",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/handbook_sparrow"
+      }
     },
     "title": {
       "translate": "advancements.birdwatch.handbook_sparrow.title"

@@ -1,10 +1,10 @@
 package com.birdwatch.bird;
 
+import com.birdwatch.bird.BirdSpecies.Foraging;
 import com.birdwatch.entity.BirdEntity;
 import com.birdwatch.entity.LittleEgretEntity;
 import com.birdwatch.entity.SparrowEntity;
 import com.birdwatch.entity.TitEntity;
-import com.birdwatch.registry.ModSounds;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -35,11 +35,8 @@ public final class SpeciesRegistry {
 		8.0, 4.0, 8.0, 12.0, 20.0,
 		80.0, 8.0,
 		0.3F, 0.8F, 40.0, 80.0,
-		true,
+		Foraging.WATER_EDGE,
 		50, 70, 22, 240, 400, 90,
-		ModSounds.LITTLE_EGRET_AMBIENT, ModSounds.LITTLE_EGRET_SCARED,
-		ModSounds.LITTLE_EGRET_HURT, ModSounds.LITTLE_EGRET_DEATH, ModSounds.LITTLE_EGRET_FLAP,
-		"little_egret",
 		List.of(Biomes.SWAMP, Biomes.MANGROVE_SWAMP, Biomes.RIVER, Biomes.BEACH),
 		6, 1, 2);
 
@@ -51,11 +48,8 @@ public final class SpeciesRegistry {
 		6.0, 3.0, 5.0, 8.0, 14.0,
 		0.0, 0.0,
 		0.15F, 0.3F, 8.0, 20.0,
-		false,
+		Foraging.GROUND,
 		15, 25, 8, 40, 80, 20,
-		ModSounds.SPARROW_AMBIENT, ModSounds.SPARROW_SCARED,
-		ModSounds.SPARROW_HURT, ModSounds.SPARROW_DEATH, ModSounds.SPARROW_FLAP,
-		"sparrow",
 		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.MEADOW,
 			Biomes.FOREST, Biomes.BIRCH_FOREST, Biomes.SAVANNA),
 		40, 1, 4);
@@ -68,17 +62,117 @@ public final class SpeciesRegistry {
 		7.0, 3.0, 6.0, 9.0, 16.0,
 		0.0, 0.0,
 		0.35F, 0.4F, 10.0, 25.0,
-		false,
+		Foraging.GROUND,
 		20, 30, 8, 60, 100, 30,
-		ModSounds.TIT_AMBIENT, ModSounds.TIT_SCARED,
-		ModSounds.TIT_HURT, ModSounds.TIT_DEATH, ModSounds.TIT_FLAP,
-		"tit",
 		List.of(Biomes.FOREST, Biomes.BIRCH_FOREST, Biomes.FLOWER_FOREST,
 			Biomes.DARK_FOREST, Biomes.CHERRY_GROVE),
 		30, 1, 3);
 
-	/** 全部物种(图鉴页序 = 此列表顺序) */
-	private static final List<BirdSpecies> ALL = List.of(LITTLE_EGRET, SPARROW, TIT);
+	/** 云雀：低矮草被中步行觅食，以开阔草甸和平原为主。 */
+	public static final BirdSpecies SKYLARK = new BirdSpecies(
+		"skylark", "云雀", BirdEntity.class, BirdSpecies.Habitat.GRASSLAND,
+		true, 0.30f, 0.46f,
+		5, 0.24, 0.64, 22,
+		8, 4, 7, 11, 17,
+		0, 0, 0.43f, 0.55f, 12, 32, Foraging.GROUND,
+		18, 32, 9, 50, 95, 26,
+		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.MEADOW),
+		30, 1, 3);
+
+	/** 普通翠鸟：小型水边猎手，单独活动，常在岸边停等。 */
+	public static final BirdSpecies KINGFISHER = new BirdSpecies(
+		"kingfisher", "翠鸟", BirdEntity.class, BirdSpecies.Habitat.RIVERBANK,
+		true, 0.29f, 0.44f,
+		5, 0.18, 0.81, 28,
+		9, 4, 8, 13, 19,
+		48, 6, 0.86f, 0.95f, 22, 48, Foraging.WATER_EDGE,
+		12, 22, 7, 120, 210, 42,
+		List.of(Biomes.RIVER, Biomes.SWAMP, Biomes.MANGROVE_SWAMP),
+		3, 1, 1);
+
+	/** 环颈雉：草丛和疏林边缘，偏好步行，受惊急起。 */
+	public static final BirdSpecies PHEASANT = new BirdSpecies(
+		"pheasant", "环颈雉", BirdEntity.class, BirdSpecies.Habitat.GRASSLAND,
+		true, 0.50f, 0.82f,
+		11, 0.29, 0.56, 24,
+		10, 5, 9, 14, 21,
+		0, 0, 0.08f, 0.18f, 10, 23, Foraging.GROUND,
+		24, 42, 11, 80, 145, 25,
+		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.MEADOW, Biomes.BIRCH_FOREST),
+		10, 1, 2);
+
+	/** 寿带：有林下飞行空间的阔叶林、疏林及竹林。飘带不计入躯干碰撞箱。 */
+	public static final BirdSpecies PARADISE_FLYCATCHER = new BirdSpecies(
+		"paradise_flycatcher", "寿带", BirdEntity.class, BirdSpecies.Habitat.FOREST,
+		true, 0.31f, 0.51f,
+		5, 0.20, 0.69, 24,
+		9, 4, 8, 13, 18,
+		0, 0, 0.78f, 0.88f, 8, 22, Foraging.AERIAL,
+		18, 30, 9, 44, 78, 48,
+		List.of(Biomes.FOREST, Biomes.FLOWER_FOREST, Biomes.OLD_GROWTH_BIRCH_FOREST,
+			Biomes.SPARSE_JUNGLE, Biomes.BAMBOO_JUNGLE),
+		7, 1, 2);
+
+	/** 灰林鸮：成熟林分中的夜行鸟，白天休息。 */
+	public static final BirdSpecies OWL = new BirdSpecies(
+		"owl", "猫头鹰", BirdEntity.class, BirdSpecies.Habitat.FOREST,
+		false, 0.47f, 0.78f,
+		10, 0.19, 0.53, 28,
+		8, 4, 7, 11, 18,
+		0, 0, 0.62f, 0.8f, 12, 30, Foraging.GROUND,
+		42, 66, 14, 120, 200, 72,
+		List.of(Biomes.DARK_FOREST, Biomes.FOREST, Biomes.OLD_GROWTH_BIRCH_FOREST,
+			Biomes.OLD_GROWTH_SPRUCE_TAIGA, Biomes.TAIGA),
+		3, 1, 1);
+
+	/** 喜鹊：开阔地与高树相间的村野，常成对下地觅食。 */
+	public static final BirdSpecies MAGPIE = new BirdSpecies(
+		"magpie", "喜鹊", BirdEntity.class, BirdSpecies.Habitat.VILLAGE,
+		true, 0.39f, 0.62f,
+		8, 0.26, 0.61, 24,
+		8, 4, 7, 11, 17,
+		0, 0, 0.39f, 0.62f, 10, 26, Foraging.GROUND,
+		26, 44, 11, 56, 110, 30,
+		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.BIRCH_FOREST, Biomes.SAVANNA),
+		12, 1, 2);
+
+	/** 家燕：村野和河岸上空的飞虫丰富，频繁短飞。 */
+	public static final BirdSpecies BARN_SWALLOW = new BirdSpecies(
+		"barn_swallow", "家燕", BirdEntity.class, BirdSpecies.Habitat.VILLAGE,
+		true, 0.24f, 0.32f,
+		4, 0.17, 0.84, 32,
+		6, 3, 5, 8, 13,
+		0, 0, 0.95f, 1.0f, 18, 40, Foraging.AERIAL,
+		10, 18, 7, 28, 56, 78,
+		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.RIVER, Biomes.MEADOW),
+		4, 1, 3);
+
+	/** 丹顶鹤：开阔河滩、沼泽，长腿缓步，成对活动。 */
+	public static final BirdSpecies RED_CROWNED_CRANE = new BirdSpecies(
+		"red_crowned_crane", "丹顶鹤", BirdEntity.class, BirdSpecies.Habitat.WETLAND,
+		true, 0.69f, 1.78f,
+		20, 0.23, 0.49, 40,
+		14, 7, 12, 18, 26,
+		76, 12, 0.18f, 0.85f, 42, 76, Foraging.WATER_EDGE,
+		55, 85, 26, 165, 320, 62,
+		List.of(Biomes.SWAMP, Biomes.RIVER),
+		1, 1, 2);
+
+	/** 大鸨：少树的平坦草原。体重、警戒距离大，主要在地面活动。 */
+	public static final BirdSpecies GREAT_BUSTARD = new BirdSpecies(
+		"great_bustard", "大鸨", BirdEntity.class, BirdSpecies.Habitat.GRASSLAND,
+		true, 0.78f, 1.36f,
+		22, 0.24, 0.47, 40,
+		16, 8, 14, 21, 30,
+		0, 0, 0.05f, 0.15f, 24, 46, Foraging.GROUND,
+		48, 76, 28, 110, 220, 46,
+		List.of(Biomes.PLAINS, Biomes.SUNFLOWER_PLAINS, Biomes.SAVANNA, Biomes.SAVANNA_PLATEAU),
+		3, 1, 2);
+
+	/** 保持旧图鉴的前三页不变，追加新物种。 */
+	private static final List<BirdSpecies> ALL = List.of(
+		LITTLE_EGRET, SPARROW, TIT, SKYLARK, KINGFISHER, PHEASANT,
+		PARADISE_FLYCATCHER, OWL, MAGPIE, BARN_SWALLOW, RED_CROWNED_CRANE, GREAT_BUSTARD);
 
 	private static final Map<String, BirdSpecies> BY_ID = new LinkedHashMap<>();
 	/** 实体类型 → 物种(实体实例查询) */

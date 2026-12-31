@@ -2,7 +2,10 @@
   "parent": "birdwatch:sparrow_unlock",
   "display": {
     "icon": {
-      "id": "birdwatch:camera"
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/sparrow_excellent"
+      }
     },
     "title": {
       "translate": "advancements.birdwatch.sparrow_excellent.title"

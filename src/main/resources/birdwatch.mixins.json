@@ -10,7 +10,8 @@
 		"ItemInHandRendererMixin",
 		"GameRendererAccessor",
 		"GameRendererMixin",
-		"ShaderManagerAccessor"
+		"ShaderManagerAccessor",
+		"WorldListEntryMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

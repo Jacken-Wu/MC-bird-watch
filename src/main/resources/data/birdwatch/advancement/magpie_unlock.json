@@ -1,0 +1,30 @@
+{
+  "parent": "birdwatch:photo_first",
+  "display": {
+    "icon": {
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/magpie_unlock"
+      }
+    },
+    "title": {
+      "translate": "advancements.birdwatch.magpie_unlock.title"
+    },
+    "description": {
+      "translate": "advancements.birdwatch.magpie_unlock.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "photo_rated": {
+      "trigger": "birdwatch:photo_rated",
+      "conditions": {
+        "species": "magpie",
+        "minScore": 60
+      }
+    }
+  }
+}

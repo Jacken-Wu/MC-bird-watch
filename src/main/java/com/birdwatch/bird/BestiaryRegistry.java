@@ -28,7 +28,7 @@ import java.util.Optional;
 public final class BestiaryRegistry {
 	private static final Map<String, EntityType<?>> BY_ID = new LinkedHashMap<>();
 	private static final Map<EntityType<?>, String> ID_BY_TYPE = new java.util.IdentityHashMap<>();
-	private static boolean loaded;
+	private static volatile boolean loaded;
 
 	private BestiaryRegistry() {
 	}
@@ -44,7 +44,12 @@ public final class BestiaryRegistry {
 		if (loaded) {
 			return;
 		}
-		loaded = true;
+		load();
+	}
+
+	// 单人游戏中客户端和集成服务端可能同时首次访问，完整构建后再发布。
+	private static synchronized void load() {
+		if (loaded) return;
 		Registry<EntityType<?>> registry = BuiltInRegistries.ENTITY_TYPE;
 		for (Map.Entry<ResourceKey<EntityType<?>>, EntityType<?>> entry : registry.entrySet()) {
 			EntityType<?> type = entry.getValue();
@@ -61,7 +66,14 @@ public final class BestiaryRegistry {
 			BY_ID.put(id, type);
 			ID_BY_TYPE.put(type, id);
 		}
+		loaded = true;
 		BirdWatchMod.LOGGER.info("[BirdWatch] 生物图鉴收录 {} 种原版生物", BY_ID.size());
+	}
+
+	/** 界面与成就都按实际图鉴总数向下取整，避免临近阈值提前达成。 */
+	public static int completionPercent(int unlocked) {
+		ensureLoaded();
+		return BY_ID.isEmpty() ? 0 : (int) (100L * unlocked / BY_ID.size());
 	}
 
 	/** 全部生物 id(图鉴页序 = 注册表序) */

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "birdwatch:item/advancement/owl",
+    "layer1": "birdwatch:item/advancement/perfect"
+  }
+}

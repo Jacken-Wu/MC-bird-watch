@@ -2,8 +2,10 @@ package com.birdwatch.entity;
 
 import com.birdwatch.BirdWatchMod;
 import com.birdwatch.bird.BirdSpecies;
+import com.birdwatch.bird.BirdSpecies.Foraging;
 import com.birdwatch.bird.BirdSpecies.Habitat;
 import com.birdwatch.bird.SpeciesRegistry;
+import com.birdwatch.camera.LensRegistry;
 import com.geckolib.animation.AnimationController;
 import com.geckolib.animation.RawAnimation;
 import com.geckolib.animation.object.PlayState;
@@ -13,17 +15,19 @@ import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.instance.InstancedAnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.control.FlyingMoveControl;
 import net.minecraft.world.entity.ai.control.MoveControl;
-import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.navigation.FlyingPathNavigation;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
@@ -31,6 +35,9 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -48,14 +55,14 @@ import java.util.Optional;
  * 行为状态机(Goal 组合,优先级从高到低):
  * - 惊扰:玩家距离 < 惊扰距离×状态系数 且可见 → ALERTING 警戒冻结(面向威胁、头部追踪)
  *   → 停顿后 TAKEOFFING(原地快速扇翅)→ FLYING(巡航飞离)
- * - 飞行:无重力直线飞离 35 格,前方受阻自动爬升越障,超时强制降落兜底
+ * - 飞行:巡航避障，降落前按物种选择树冠、水边或地面，超时恢复重力
  * - 昼夜节律:按物种 diurnal 参数决定睡眠窗口(夜晚栖息 / 猫头鹰反相)
  * - 觅食:走到随机点后低头啄食 3~9 秒(动画窗口);湿地物种要求水边
- * - 闲逛:湿地物种倾向水边活动(无水探索飞行);其余物种随机短距蹦跳/短途飞行
+ * - 闲逛:涉禽沿浅滩缓行，林鸟在枝头换位，地栖鸟在空地走动
  * - 鸣叫:随机间隔(听声辨位音源)
  *
  * 物种差异全部由 {@link BirdSpecies} 参数驱动(惊扰距离 / 栖息行为集 / 音效 / 美术资源前缀);
- * 新增物种 = SpeciesRegistry 加一条记录 + 一个薄实体类。
+ * 新增物种 = SpeciesRegistry 加一条记录并配套同名资源。
  *
  * 动画由 GeckoLib 驱动:状态经 SynchedEntityData 同步到客户端,
  * 动画 JSON 键 = species().animationKey(clip),与 RawAnimation 精确匹配。
@@ -86,12 +93,12 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	private static final double ESCAPE_BIAS_DISTANCE = 48.0;
 	/** 玩家仍在附近时最多续飞次数(防无限飞行) */
 	private static final int MAX_FLIGHT_EXTENSIONS = 4;
-	/** 水搜索的竖直扫描范围(格,上下对称):覆盖高地/峡谷大高差 */
-	private static final int WATER_SCAN_VERTICAL = 32;
+	/** 落点搜索最大高差，避免从峡谷底选到山顶。 */
+	private static final int MAX_LANDING_HEIGHT_CHANGE = 32;
 	/** 寻路节点预算倍数(长距离飞行寻路用,默认 1.0 可能找不到 80 格外的路径) */
 	private static final float PATHFINDER_NODE_MULTIPLIER = 4.0F;
-	/** GOTO 到达判定(水平距离,格) */
-	private static final double GOTO_ARRIVE_DISTANCE = 3.0;
+	/** 临近目标时接管最后几格的降落，避免惯性冲出树枝或干岸。 */
+	private static final double LANDING_RADIUS = 2.5;
 	/**
 	 * 飞行导航速度倍率(全速 = 1.0)。
 	 * 注意:MoveControl 实际速度 = moveTo 参数 × 对应属性(FLYING_SPEED),
@@ -129,8 +136,6 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	private int turnCooldown;
 	/** 玩家在附近时的续飞次数 */
 	private int flightExtensions;
-	/** 回水触发冷却(防抖) */
-	private int returnWaterCooldown;
 	/** GOTO 卡住检测:上次位置与连续无位移 tick 数 */
 	private Vec3 lastFlyPos = Vec3.ZERO;
 	private int stuckTicks;
@@ -190,18 +195,28 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		return false;
 	}
 
-	/** 群系和权重由注册表统一管理。限制湿地鸟在同一段水域反复补群。 */
+	/** 和原版 Animal 一样免于距离清除，同时保留自然生成上限计数。 */
 	@Override
-	public boolean checkSpawnRules(net.minecraft.world.level.LevelAccessor level,
-			net.minecraft.world.entity.EntitySpawnReason reason) {
-		if (!super.checkSpawnRules(level, reason)) return false;
-		if (reason != net.minecraft.world.entity.EntitySpawnReason.NATURAL
-				|| species().habitat() != Habitat.WETLAND) return true;
+	public boolean removeWhenFarAway(double distanceSquared) {
+		return false;
+	}
 
-		// 不额外要求随机 Y 恰好命中岸面，避免狭窄河道几乎无法生成。
-		if (!isOpenSkyAt(blockPosition())) return false;
-		return level.getEntitiesOfClass(BirdEntity.class, getBoundingBox().inflate(24, 12, 24),
-			bird -> bird.getType() == getType() && bird.isAlive()).size() < species().spawnMaxGroup();
+	/** 原版按碰撞箱大小裁剪，小型鸟会在十几格外消失。按相机量程和玩家实体视距设置显示。 */
+	@Override
+	public boolean shouldRenderAtSqrDistance(double distanceSquared) {
+		double range = LensRegistry.MAX_RANGE * getViewScale();
+		return distanceSquared <= range * range;
+	}
+
+	/** 原始天空光排除地下，林下和夜间仍可生成。 */
+	@Override
+	public boolean checkSpawnRules(LevelAccessor level, EntitySpawnReason reason) {
+		if (!super.checkSpawnRules(level, reason)) return false;
+		if (reason != EntitySpawnReason.NATURAL) return true;
+		if (!species().activeAt(level().getOverworldClockTime())
+			|| level.getBrightness(LightLayer.SKY, blockPosition()) == 0) return false;
+		if (species().seeksWater() && !isOpenSkyAt(blockPosition())) return false;
+		return BirdSpawning.canSpawn(level, this);
 	}
 
 	/**
@@ -212,15 +227,16 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 	 */
 	@Override
 	public net.minecraft.world.entity.SpawnGroupData finalizeSpawn(net.minecraft.world.level.ServerLevelAccessor level,
-		net.minecraft.world.DifficultyInstance difficulty, net.minecraft.world.entity.EntitySpawnReason reason,
+		net.minecraft.world.DifficultyInstance difficulty, EntitySpawnReason reason,
 		net.minecraft.world.entity.SpawnGroupData groupData) {
 		net.minecraft.world.entity.SpawnGroupData result = super.finalizeSpawn(level, difficulty, reason, groupData);
-		if (species().habitat() != Habitat.WETLAND && reason == net.minecraft.world.entity.EntitySpawnReason.NATURAL
+		if (species().habitat() != Habitat.WETLAND && reason == EntitySpawnReason.NATURAL
 			&& isInWater()) {
-			BlockPos pos = blockPosition();
+			// 留在已通过生成检查的区块，避免越过相邻区块的鸟群标记。
+			var chunk = chunkPosition();
 			for (int i = 0; i < 96; i++) {
-				BlockPos candidate = pos.offset(
-					getRandom().nextInt(33) - 16, 0, getRandom().nextInt(33) - 16);
+				BlockPos candidate = new BlockPos(chunk.getMinBlockX() + getRandom().nextInt(16),
+					getBlockY(), chunk.getMinBlockZ() + getRandom().nextInt(16));
 				if (standableAt(candidate)) {
 					setPos(candidate.getX() + 0.5, candidate.getY(), candidate.getZ() + 0.5);
 					BirdWatchMod.LOGGER.debug("[Bird:{}] 生成于水域,已转移到干燥点 ({}, {}, {})",
@@ -238,7 +254,8 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 	@Override
 	public void registerControllers(AnimatableManager.ControllerRegistrar registrar) {
-		registrar.add(new AnimationController<BirdEntity>(species().id(), 6, this::handleAnimation));
+		int blendTicks = Math.min(6, species().takeoffTicks() / 2);
+		registrar.add(new AnimationController<BirdEntity>(species().id(), blendTicks, this::handleAnimation));
 	}
 
 	@Override
@@ -283,21 +300,104 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		return species().scareStill();
 	}
 
-	/** 在半径内随机采样找水方块位置;找到返回 BlockPos,否则空(96 次采样,便宜) */
-	private Optional<BlockPos> findWaterPosition(double radius) {
-		BlockPos pos = blockPosition();
-		int r = (int) radius;
-		for (int i = 0; i < 96; i++) {
-			BlockPos sample = pos.offset(
-				getRandom().nextInt(r * 2 + 1) - r, 0, getRandom().nextInt(r * 2 + 1) - r);
-			if (isOpenWaterAt(sample)) {
-				return Optional.of(sample);
+	/** 位置统一用脚下支撑物的上一格，包含树冠或水面。只访问已加载的列。 */
+	private Optional<BlockPos> preferredSpot(boolean resting) {
+		if (species().seeksWater()) return findWaterPosition(species().waterRange());
+		return findLandSpot(species().prefersTrees(resting), STROLL_SAMPLE_RADIUS);
+	}
+
+	private boolean isPerch(BlockPos pos) {
+		var support = level().getBlockState(pos.below());
+		return support.is(BlockTags.LEAVES) || support.is(BlockTags.LOGS);
+	}
+
+	private boolean inHabitat(boolean resting) {
+		if (species().seeksWater()) return nearWater(blockPosition());
+		// 家燕低空捕虫，白天可以在陆地和树枝间任意换位。
+		if (species().habitat() == Habitat.VILLAGE && species().foraging() == Foraging.AERIAL && !resting) return true;
+		return isPerch(blockPosition()) == species().prefersTrees(resting);
+	}
+
+	private Optional<BlockPos> findLandSpot(boolean tree, int radius) {
+		BlockPos base = blockPosition();
+		// 随机换位优先，树冠稀疏时再以两格间距向外找，避免反复漏掉身边的小树。
+		for (int i = 0; i < 24; i++) {
+			BlockPos column = base.offset(getRandom().nextInt(2 * radius + 1) - radius,
+				0, getRandom().nextInt(2 * radius + 1) - radius);
+			Optional<BlockPos> found = landInColumn(column, tree);
+			if (found.isPresent()) return found;
+		}
+		if (tree) {
+			for (BlockPos offset : BlockPos.spiralAround(BlockPos.ZERO, Math.min(radius, STROLL_SAMPLE_RADIUS) / 2,
+					Direction.EAST, Direction.SOUTH)) {
+				Optional<BlockPos> found = landInColumn(base.offset(offset.multiply(2)), true);
+				if (found.isPresent()) return found;
 			}
 		}
 		return Optional.empty();
 	}
 
-	/** 在半径内随机采样找水方块;找到返回"朝水"的水平方向,否则空 */
+	private Optional<BlockPos> landInColumn(BlockPos column, boolean tree) {
+		if (!level().hasChunkAt(column)) return Optional.empty();
+		BlockPos spot = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, column);
+		if (Math.abs(spot.getY() - getY()) > MAX_LANDING_HEIGHT_CHANGE || spot.equals(blockPosition())
+			|| isPerch(spot) != tree || !standableAt(spot)) return Optional.empty();
+		return Optional.of(spot);
+	}
+
+	/** 先看近处的河沟、池塘，再扩大到物种的探索半径。涉禽不以深水中央为目的地。 */
+	private Optional<BlockPos> findWaterPosition(double radius) {
+		BlockPos base = blockPosition();
+		int r = (int) radius;
+		for (BlockPos offset : BlockPos.spiralAround(BlockPos.ZERO, Math.min(5, r / 2),
+				Direction.EAST, Direction.SOUTH)) {
+			Optional<BlockPos> found = waterLanding(base.offset(offset.multiply(2)));
+			if (found.isPresent()) return found;
+		}
+		for (int i = 0; i < 72; i++) {
+			BlockPos column = base.offset(getRandom().nextInt(r * 2 + 1) - r,
+				0, getRandom().nextInt(r * 2 + 1) - r);
+			Optional<BlockPos> found = waterLanding(column);
+			if (found.isPresent()) return found;
+		}
+		return Optional.empty();
+	}
+
+	private Optional<BlockPos> waterLanding(BlockPos column) {
+		Optional<BlockPos> water = openWaterSurface(column, MAX_LANDING_HEIGHT_CHANGE);
+		if (water.isEmpty()) return Optional.empty();
+		BlockPos surface = water.get();
+		if (species().habitat() == Habitat.WETLAND && !isWater(surface.below(2))
+			&& level().getBlockState(surface.below()).getCollisionShape(level(), surface.below()).isEmpty()
+			&& level().getHeight(Heightmap.Types.MOTION_BLOCKING, surface) == surface.getY()) return water;
+		return findBank(surface);
+	}
+
+	/** 临水树枝优先留给翠鸟。涉禽只选低矮干岸，找不到就继续找浅滩。 */
+	private Optional<BlockPos> findBank(BlockPos water) {
+		if (!level().hasChunkAt(water)) return Optional.empty();
+		int y = level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, water);
+		boolean kingfisher = species().habitat() == Habitat.RIVERBANK;
+		BlockPos bank = null;
+		for (int r = 1; r <= (kingfisher ? 6 : 2); r++) {
+			for (Direction direction : Direction.Plane.HORIZONTAL) {
+				BlockPos column = water.relative(direction, r);
+				if (!level().hasChunkAt(column)) continue;
+				BlockPos spot = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, column);
+				int rise = spot.getY() - y;
+				if (rise < -1 || rise > (kingfisher ? 8 : 2) || !standableAt(spot)) continue;
+				if (isPerch(spot)) {
+					if (kingfisher) return Optional.of(spot);
+				} else if (bank == null && r <= 2) {
+					bank = spot;
+				}
+			}
+			if (!kingfisher && bank != null) break;
+		}
+		return Optional.ofNullable(bank);
+	}
+
+	/** 受惊后优先向附近水域的方向飞走。 */
 	private Optional<Vec3> findWaterDirection(double radius) {
 		return findWaterPosition(radius).map(sample -> {
 			BlockPos pos = blockPosition();
@@ -306,67 +406,40 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		});
 	}
 
-	/** 半径内是否存在水(采样判定) */
-	private boolean waterWithin(double radius) {
-		return findWaterPosition(radius).isPresent();
-	}
-
-	/**
-	 * 目标点是否为岸边陆地:目标本身不在水里,且 2 格内是露天水。
-	 * (目标本身在水中会触发浮起+行走打架 → 水中跳跃,踩坑记录)
-	 */
+	/** 杜绝翠鸟落水，允许其从高出水面的枝头观察。浅滩中的涉禽可原地觅食。 */
 	private boolean nearWater(BlockPos pos) {
-		if (isWater(pos)) {
-			return false;
-		}
-		for (int dx = -2; dx <= 2; dx++) {
-			for (int dz = -2; dz <= 2; dz++) {
-				if (isOpenWaterAt(pos.offset(dx, 0, dz))) {
-					return true;
-				}
+		if (!level().hasChunkAt(pos)) return false;
+		boolean wader = species().habitat() == Habitat.WETLAND;
+		if (wader && isWater(pos)) return !isWater(pos.below());
+		if (!standableAt(pos)) return false;
+		boolean perch = isPerch(pos);
+		if (perch && wader) return false;
+		int radius = perch ? 6 : 2;
+		for (int dx = -radius; dx <= radius; dx++) {
+			for (int dz = -radius; dz <= radius; dz++) {
+				if (openWaterSurface(pos.offset(dx, 0, dz), perch ? 8 : 2).isPresent()) return true;
 			}
 		}
 		return false;
 	}
 
-	/**
-	 * 是否为露天水源:水方块 + 上方无遮挡(高度图对比,排除山体/矿洞内的水)。
-	 * 注意:① 26.2 FluidState.is(Fluid) 为身份比较,流动水必须显式双流体判定;
-	 * ② 不能用 canSeeSky —— 26.2 它是"天空光照≥15"判定,夜晚/黄昏恒为 false,
-	 * 会把所有露天水误判成遮挡(踩坑记录)。
-	 */
-	private boolean isOpenWaterAt(BlockPos pos) {
-		// 从上方 +32 向下扫到 -32(每 2 格):覆盖高地/悬崖下的河流等大高差地形
-		for (int dy = WATER_SCAN_VERTICAL; dy >= -WATER_SCAN_VERTICAL; dy -= 2) {
-			BlockPos p = pos.offset(0, dy, 0);
-			if (isWater(p)) {
-				return isOpenSkyAt(p);
-			}
+	/** 高度图指向水面上一格。直接检查其下方，浅滩只有一格深时也不会漏检。 */
+	private Optional<BlockPos> openWaterSurface(BlockPos column, int verticalRange) {
+		if (!level().hasChunkAt(column)) return Optional.empty();
+		BlockPos surface = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+		if (Math.abs(surface.getY() - column.getY()) > verticalRange || !isWater(surface.below())) {
+			return Optional.empty();
 		}
-		return false;
+		return Optional.of(surface);
 	}
 
-	/**
-	 * 露天判定:从目标点向上射线 16 格,无实心阻挡即露天。
-	 * 不用高度图:26.2 高度图存"表面+1"(setHeight(x,z,y+1)),比较差一会误判;
-	 * 不用 canSeeSky:26.2 它是"天空光照≥15",夜晚恒 false(踩坑记录)。
-	 */
+	/** 湿地生成点上方留出起飞空间。 */
 	private boolean isOpenSkyAt(BlockPos pos) {
 		var hit = level().clip(new ClipContext(
 			new Vec3(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
 			new Vec3(pos.getX() + 0.5, pos.getY() + 16.0, pos.getZ() + 0.5),
 			ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
 		return hit.getType() != HitResult.Type.BLOCK;
-	}
-
-	/** 采样点 ±32 格深度内是否有水(不要求露天) */
-	private boolean isWaterAtAnyDepth(BlockPos pos) {
-		for (int dy = WATER_SCAN_VERTICAL; dy >= -WATER_SCAN_VERTICAL; dy -= 2) {
-			if (isWater(pos.offset(0, dy, 0))) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** 静止水或流动水 */
@@ -379,18 +452,27 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		return type == Fluids.WATER || type == Fluids.FLOWING_WATER;
 	}
 
-	/** 目标点可站立:自身不是水,脚下是实心方块(非湿地觅食/闲逛的目标过滤) */
+	/** 树叶的碰撞面也可落脚，排除液体与头顶空间不足的列。 */
 	private boolean standableAt(BlockPos pos) {
-		return !isWater(pos)
-			&& !level().getBlockState(pos).isSolid()
-			&& level().getBlockState(pos.below()).isSolid();
+		if (!level().hasChunkAt(pos)) return false;
+		BlockPos support = pos.below();
+		var floor = level().getBlockState(support);
+		if (getType().isBlockDangerous(floor) || !floor.entityCanStandOn(level(), support, this)) return false;
+		for (int i = 0; i < getBbHeight(); i++) {
+			BlockPos part = pos.above(i);
+			var block = level().getBlockState(part);
+			if (getType().isBlockDangerous(block) || !block.getFluidState().isEmpty()
+				|| !block.getCollisionShape(level(), part).isEmpty()) return false;
+		}
+		return true;
 	}
 
 	/** 落点是否远离水域:3 格内无任何水方块(自救落点过滤,防落到水边小块地再落水) */
 	private boolean isDryLand(BlockPos pos) {
 		for (int dx = -3; dx <= 3; dx++) {
 			for (int dz = -3; dz <= 3; dz++) {
-				if (isWater(pos.offset(dx, 0, dz))) {
+				BlockPos sample = pos.offset(dx, 0, dz);
+				if (!level().hasChunkAt(sample) || isWater(sample) || isWater(sample.below())) {
 					return false;
 				}
 			}
@@ -462,8 +544,8 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		if (away.lengthSqr() < 0.001) {
 			away = new Vec3(1, 0, 0);
 		}
-		// 湿地物种倾向:80 格内有水时,起飞方向 70% 逃离 + 30% 朝水
-		if (species().habitat() == Habitat.WETLAND) {
+		// 搜索半径内有水时，起飞方向 70% 逃离 + 30% 朝水
+		if (species().seeksWater()) {
 			Optional<Vec3> water = findWaterDirection(species().waterRange());
 			if (water.isPresent()) {
 				Vec3 blended = away.scale(0.7).add(water.get().scale(0.3));
@@ -473,7 +555,7 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 			}
 		}
 		takeoffDirection = away;
-		playSound(species().scared(), 1.0F, 1.0F);
+		playSound(species().sounds().scared(), 1.0F, 1.0F);
 		// 面向起飞方向
 		setYRot((float) Math.toDegrees(Math.atan2(-takeoffDirection.x, takeoffDirection.z)));
 		setYHeadRot(getYRot());
@@ -534,12 +616,34 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		beginFlight(null, FLIGHT_MIN_TICKS + getRandom().nextInt(FLIGHT_MAX_TICKS - FLIGHT_MIN_TICKS));
 	}
 
-	/** 定向飞行：飞向目标上方，到达后自然下降。 */
+	/** 定向飞行先飞向目标上方，保存格式沿用旧版的空中目标坐标。 */
 	public void enterGotoFlight(Vec3 target) {
-		Vec3 destination = new Vec3(target.x, groundAt(target.x, target.z) + CRUISE_ALTITUDE, target.z);
+		if (!level().hasChunkAt(BlockPos.containing(target))) return;
+		double floor = level().getHeight(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(target));
+		double height = species().foraging() == Foraging.AERIAL ? 5 : 2.5;
+		Vec3 destination = new Vec3(target.x, floor + height, target.z);
 		int ticks = (int) Math.min(BirdFlightData.MAX_TICKS,
 			GOTO_FLIGHT_MIN_TICKS + position().distanceTo(destination) * 4.0);
 		beginFlight(destination, ticks);
+	}
+
+	/** 脚落到选中的方块中心附近才结束飞行动画。落点发生变化时以当前地表为准。 */
+	private boolean approachLanding() {
+		Vec3 offset = flyTarget.subtract(position());
+		if (offset.horizontalDistance() > LANDING_RADIUS) return false;
+		int floor = level().getHeight(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(flyTarget));
+		if (getY() < floor - .05) return false; // 仍在树冠下方，继续绕障爬升
+		getNavigation().stop();
+		setXRot(0);
+		Vec3 toGround = new Vec3(offset.x, floor - getY(), offset.z);
+		if (toGround.lengthSqr() < .03) {
+			setDeltaMovement(Vec3.ZERO);
+			landFlight();
+		} else {
+			// 仅改变速度，碰撞处理仍交给游戏；接近枝头时收速，防止横向滑出。
+			setDeltaMovement(toGround.scale(Math.min(.35, .42 / toGround.length())));
+		}
+		return true;
 	}
 
 	public boolean isFlying() {
@@ -613,6 +717,7 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 	/** 指定水平位置的地面高度(从 y+32 向下 64 格扫描;扫不到返回调用点高度 -8) */
 	private double groundAt(double x, double z) {
+		if (!level().hasChunkAt(BlockPos.containing(x, getY(), z))) return getY() - CRUISE_ALTITUDE;
 		var hit = level().clip(new ClipContext(
 			new Vec3(x, position().y + 32, z), new Vec3(x, position().y - 32, z),
 			ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
@@ -643,15 +748,23 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 				}
 				return;
 			}
+			if (flightMode == FlightMode.CRUISE && !playerStillNear()) {
+				var landing = preferredSpot(!species().activeAt(level().getOverworldClockTime()))
+					.or(() -> findLandSpot(false, STROLL_SAMPLE_RADIUS));
+				if (landing.isPresent()) {
+					enterGotoFlight(Vec3.atBottomCenterOf(landing.get()));
+					return;
+				}
+			}
 			landFlight();
 			return;
 		}
 		if (flightMode == FlightMode.GOTO) {
-			// 到达判定
-			if (flyTarget.subtract(position()).horizontalDistance() < GOTO_ARRIVE_DISTANCE) {
+			if (!level().hasChunkAt(BlockPos.containing(flyTarget))) {
 				landFlight();
 				return;
 			}
+			if (approachLanding()) return;
 			// 卡住检测:有路径后 3 秒无位移才判定卡住(寻路/启动期间不算)
 			if (getNavigation().isInProgress()) {
 				Vec3 pos = position();
@@ -666,7 +779,8 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 				}
 			}
 			// 先 moveTo 再判结果:换新导航后首 tick 无路径属正常,不能判失败落地
-			if (!getNavigation().moveTo(flyTarget.x, flyTarget.y, flyTarget.z, FLIGHT_NAV_SPEED)) {
+			if (!getNavigation().isInProgress()
+				&& !getNavigation().moveTo(flyTarget.x, flyTarget.y, flyTarget.z, FLIGHT_NAV_SPEED)) {
 				// 首次失败:目标抬升 16 格重试(森林/峡谷地形 A* 失败多为目标被树冠/山脊包围,
 				// 抬高后越障可达;否则原地落地可能落回水中,与自救形成死循环)
 				if (!gotoElevated) {
@@ -733,19 +847,19 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 			// 扇翅音:约 0.75~1.3s 一次
 			if (--flapSoundCooldown <= 0) {
 				flapSoundCooldown = 15 + getRandom().nextInt(11);
-				playSound(species().flap(), 0.5F, 1.0F);
+				playSound(species().sounds().flap(), 0.5F, 1.0F);
 			}
 		}
 	}
 
 	@Override
 	protected SoundEvent getHurtSound(DamageSource source) {
-		return species().hurt();
+		return species().sounds().hurt();
 	}
 
 	@Override
 	protected SoundEvent getDeathSound() {
-		return species().death();
+		return species().sounds().death();
 	}
 
 	/** 鸟类不承受摔落伤害(与原版鸡一致;26.2 签名第一参数为 double) */
@@ -779,18 +893,10 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		goalSelector.addGoal(2, new ScareGoal(this));
 		goalSelector.addGoal(2, new TakeoffGoal(this));
 		goalSelector.addGoal(3, new FlyGoal(this));
-		if (species().habitat() == Habitat.WETLAND) {
-			// 湿地行为集:回水 / 水边觅食 / 水边闲逛
-			goalSelector.addGoal(4, new ReturnToWaterGoal(this));
-			goalSelector.addGoal(5, new SleepGoal(this));
-			goalSelector.addGoal(6, new ForageGoal(this, true));
-			goalSelector.addGoal(7, new StrollGoal(this));
-		} else {
-			// 通用行为集:地面觅食 / 随机蹦跳短途飞行
-			goalSelector.addGoal(4, new SleepGoal(this));
-			goalSelector.addGoal(5, new ForageGoal(this, false));
-			goalSelector.addGoal(6, new StrollGoal(this));
-		}
+		goalSelector.addGoal(4, new SleepGoal(this));
+		goalSelector.addGoal(5, new ReturnToHabitatGoal(this));
+		goalSelector.addGoal(6, new ForageGoal(this));
+		goalSelector.addGoal(7, new StrollGoal(this));
 		goalSelector.addGoal(8, new AmbientCallGoal(this));
 	}
 
@@ -808,7 +914,8 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public boolean canUse() {
-			return bird.isInWater() && bird.getFluidHeight(net.minecraft.tags.FluidTags.WATER) > 0.4F;
+			return !bird.isFlying() && bird.state != State.TAKEOFFING
+				&& bird.isInWater() && bird.getFluidHeight(net.minecraft.tags.FluidTags.WATER) > 0.4F;
 		}
 
 		@Override
@@ -847,6 +954,13 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		/** 非水鸟落点三阶段采样:先高处、再水平干燥、最后岸边兜底 */
 		private boolean findNonWaterbirdLanding() {
 			BlockPos base = bird.blockPosition();
+			if (bird.species().habitat() == Habitat.RIVERBANK) {
+				Optional<BlockPos> bank = bird.findBank(base);
+				if (bank.isPresent()) {
+					landTarget = bank.get();
+					return true;
+				}
+			}
 			int baseY = base.getY();
 			// ① 高处优先:水平采样后向下扫描地面,选高于当前高度的干燥点(3 格内无水),
 			//    脱离低洼水域环境(深坑/峡谷底的鸟借此飞上高处)
@@ -1048,9 +1162,10 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 		}
 	}
 
-	/** 睡眠:按物种昼夜节律决定窗口(白天活跃鸟夜晚睡;猫头鹰反相) */
+	/** 休息前允许换到合适的栖息处。一次睡眠窗口只尝试一次，避免障碍导致整夜反复起飞。 */
 	static class SleepGoal extends Goal {
 		private final BirdEntity bird;
+		private boolean triedRoost;
 
 		SleepGoal(BirdEntity bird) {
 			this.bird = bird;
@@ -1059,148 +1174,158 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public boolean canUse() {
-			if (bird.isFlying() || bird.getState() == State.TAKEOFFING) {
+			if (bird.species().activeAt(bird.level().getOverworldClockTime())) {
+				triedRoost = false;
 				return false;
 			}
-			// overworld 时钟:13000(黄昏)~23000(黎明)
-			long time = bird.level().getOverworldClockTime() % 24000L;
-			boolean night = time >= 13000 && time < 23000;
-			return bird.species().diurnal() ? night : !night;
+			return !bird.isFlying() && bird.state != State.TAKEOFFING && (bird.onGround() || bird.isInWater());
 		}
 
 		@Override
 		public void start() {
-			bird.setState(State.SLEEPING);
 			bird.getNavigation().stop();
+			if (!triedRoost && !bird.inHabitat(true)) {
+				triedRoost = true;
+				Optional<BlockPos> roost = bird.preferredSpot(true);
+				if (roost.isPresent()) {
+					bird.enterGotoFlight(Vec3.atBottomCenterOf(roost.get()));
+					return;
+				}
+			}
+			bird.setState(State.SLEEPING);
 		}
 
 		@Override
 		public void stop() {
-			if (bird.getState() == State.SLEEPING) bird.setState(State.IDLE);
+			if (bird.state == State.SLEEPING) bird.setState(State.IDLE);
 		}
 	}
 
-	/**
-	 * 觅食:先走到目标点(walk 动画),到点站定后才进入 FORAGING(低头啄食动画)。
-	 * 湿地物种(water=true)目标必须水边(近水 2 格内);其余物种任意可站立点。
-	 * 附近 10 格内找不到合格目标 → 本次不捕食。
-	 */
-	static class ForageGoal extends Goal {
+	/** 偏离习惯的落脚面才主动换位。没有对应地形时继续正常活动，错开各只鸟的扫描时间。 */
+	static class ReturnToHabitatGoal extends Goal {
 		private final BirdEntity bird;
-		private final boolean water;
-		private int restTicks;
-		private BlockPos walkTarget;
+		private int nextCheck;
+		private BlockPos target;
 
-		ForageGoal(BirdEntity bird, boolean water) {
+		ReturnToHabitatGoal(BirdEntity bird) {
 			this.bird = bird;
-			this.water = water;
 			setFlags(EnumSet.of(Flag.MOVE));
 		}
 
 		@Override
 		public boolean canUse() {
-			if (bird.isFlying() || bird.getState() == State.TAKEOFFING
-				|| bird.getState() == State.SLEEPING || bird.getState() == State.ALERTING) {
-				return false;
-			}
-			if (!bird.getNavigation().isDone()
-				|| bird.getRandom().nextInt(bird.species().forageChanceDivider()) != 0) {
-				return false;
-			}
-			// 随机采样目标(最多 8 次尝试);湿地要求水边;
-			// 其余要求干燥可站立 + 远离水域(3 格内无水)—— 非水鸟不走进水域环境,
-			// 否则会站到深坑/峡谷底的干燥平台上觅食,视觉上像「待在水里」(实测踩坑)
-			BlockPos base = bird.blockPosition();
-			for (int i = 0; i < 8; i++) {
-				BlockPos candidate = base.offset(
-					bird.getRandom().nextInt(21) - 10, 0, bird.getRandom().nextInt(21) - 10);
-				if (water ? bird.nearWater(candidate)
-					: bird.standableAt(candidate) && bird.isDryLand(candidate)) {
-					walkTarget = candidate;
-					return true;
-				}
-			}
-			return false;
-		}
-
-		@Override
-		public boolean canContinueToUse() {
-			return !bird.isFlying() && (!bird.getNavigation().isDone() || restTicks > 0);
+			if (bird.state != State.IDLE || bird.tickCount < nextCheck
+				|| (!bird.onGround() && !bird.isInWater())) return false;
+			nextCheck = bird.tickCount + 100 + bird.getRandom().nextInt(60);
+			if (bird.inHabitat(false)) return false;
+			target = bird.preferredSpot(false).orElse(null);
+			return target != null;
 		}
 
 		@Override
 		public void start() {
-			// 走路阶段保持 IDLE(走 walk 动画);到点后 tick 里才切 FORAGING
-			// 啄食时长按物种:白鹭蹲守(10~20 秒)/ 麻雀啄几下就走(2~4 秒)
+			if (bird.species().seeksWater() && !bird.isInWater()
+				&& bird.blockPosition().closerThan(target, bird.species().waterFlyThreshold())
+				&& !bird.isPerch(target) && bird.standableAt(target) && bird.walkTo(target)) return;
+			bird.enterGotoFlight(Vec3.atBottomCenterOf(target));
+		}
+	}
+
+	/** 标准导航可提前一格结束，短途觅食要求寻路终点在目标格本身。 */
+	private boolean walkTo(BlockPos target) {
+		return getNavigation().moveTo(target.getX() + .5, target.getY(), target.getZ() + .5,
+			0, species().movementSpeed() * GROUND_NAV_SPEED_MULTIPLIER);
+	}
+
+	/** 在现有支撑面附近找短途地面目标。树上移动不跨到地面，地面觅食不爬树。 */
+	private Optional<BlockPos> walkingSpot(boolean perch, int radius) {
+		BlockPos base = blockPosition();
+		for (int i = 0; i < 12; i++) {
+			BlockPos column = base.offset(getRandom().nextInt(radius * 2 + 1) - radius,
+				0, getRandom().nextInt(radius * 2 + 1) - radius);
+			if (!level().hasChunkAt(column)) continue;
+			// 步行按脚边高程找路，保留树荫下的地面；飞行才从上方找落点。
+			BlockPos candidate;
+			if (standableAt(column)) candidate = column;
+			else if (standableAt(column.above())) candidate = column.above();
+			else if (standableAt(column.below())) candidate = column.below();
+			else continue;
+			if (candidate.equals(base) || isPerch(candidate) != perch) continue;
+			if (species().seeksWater() ? nearWater(candidate) : perch || isDryLand(candidate)) {
+				return Optional.of(candidate);
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** 在合适的枝头或水边可原地观察。地栖鸟走到目标后才低头，途中使用步态动画。 */
+	static class ForageGoal extends Goal {
+		private final BirdEntity bird;
+		private int restTicks;
+		private BlockPos target;
+
+		ForageGoal(BirdEntity bird) {
+			this.bird = bird;
+			setFlags(EnumSet.of(Flag.MOVE));
+		}
+
+		@Override
+		public boolean canUse() {
+			if (bird.state != State.IDLE || !bird.getNavigation().isDone()
+				|| (!bird.onGround() && !bird.isInWater())
+				|| bird.getRandom().nextInt(bird.species().forageChanceDivider()) != 0) return false;
+			BlockPos base = bird.blockPosition();
+			if (bird.species().seeksWater()) {
+				if (!bird.nearWater(base)) return false;
+				target = bird.species().habitat() == Habitat.RIVERBANK ? base : bird.walkingSpot(false, 4).orElse(base);
+			} else if (bird.isPerch(base) && bird.species().prefersTrees(false)) {
+				target = bird.walkingSpot(true, 2).orElse(base);
+			} else if (bird.species().foraging() == Foraging.AERIAL) {
+				// 捕飞虫的鸟短暂停留观察，换位由 StrollGoal 发起。
+				target = base;
+			} else if (bird.isPerch(base)) {
+				target = bird.findLandSpot(false, 8).orElse(null);
+			} else {
+				target = bird.walkingSpot(false, bird.getBbWidth() < .4f ? 4 : 8).orElse(null);
+			}
+			return target != null;
+		}
+
+		@Override
+		public boolean canContinueToUse() {
+			return !bird.isFlying() && bird.state != State.TAKEOFFING && restTicks > 0;
+		}
+
+		@Override
+		public void start() {
+			if (bird.isPerch(bird.blockPosition()) && !bird.isPerch(target)) {
+				bird.enterGotoFlight(Vec3.atBottomCenterOf(target));
+				return;
+			}
 			restTicks = bird.species().forageRestMin() + bird.getRandom()
 				.nextInt(bird.species().forageRestMax() - bird.species().forageRestMin() + 1);
-			bird.getNavigation().moveTo(walkTarget.getX() + 0.5, walkTarget.getY(),
-				walkTarget.getZ() + 0.5, bird.species().movementSpeed() * GROUND_NAV_SPEED_MULTIPLIER);
+			if (!target.equals(bird.blockPosition())) bird.walkTo(target);
 		}
 
 		@Override
 		public void tick() {
-			if (bird.getNavigation().isDone()) {
-				if (bird.getState() != State.FORAGING) {
-					bird.setState(State.FORAGING); // 站定才开始啄食
+			if (!bird.isFlying() && bird.getNavigation().isDone()) {
+				if (!bird.blockPosition().closerThan(target, 1.5)) {
+					restTicks = 0; // 路径中断，不能在错误的地形开始啄食
+					return;
 				}
+				bird.setState(State.FORAGING);
 				restTicks--;
 			}
 		}
 
 		@Override
 		public void stop() {
-			if (bird.getState() == State.FORAGING) bird.setState(State.IDLE);
+			if (bird.state == State.FORAGING) bird.setState(State.IDLE);
 		}
 	}
 
-	/** 回水(湿地专属):距水超过阈值 → 定向飞向最近的水;范围内没水交给闲逛随机探索 */
-	static class ReturnToWaterGoal extends Goal {
-		private final BirdEntity bird;
-		private BlockPos waterTarget;
-
-		ReturnToWaterGoal(BirdEntity bird) {
-			this.bird = bird;
-			setFlags(EnumSet.of(Flag.MOVE));
-		}
-
-		@Override
-		public boolean canUse() {
-			if (bird.isFlying() || bird.getState() == State.TAKEOFFING
-				|| bird.getState() == State.SLEEPING || bird.getState() == State.ALERTING) {
-				return false;
-			}
-			if (--bird.returnWaterCooldown > 0) {
-				return false;
-			}
-			// 阈值内有水 → 栖息范围正常,无需回水
-			if (bird.waterWithin(bird.species().waterFlyThreshold())) {
-				return false;
-			}
-			// 阈值外 → 决定性触发(可打断走路):寻水半径内找水
-			Optional<BlockPos> water = bird.findWaterPosition(bird.species().waterRange());
-			if (water.isPresent()) {
-				waterTarget = water.get();
-				return true;
-			}
-			return false;
-		}
-
-		@Override
-		public void start() {
-			bird.returnWaterCooldown = 100; // 触发后 5 秒冷却防抖
-			BirdWatchMod.LOGGER.debug("[Bird:{}] 起飞回水 target=({}, {}, {}) dist={}",
-				bird.species().id(), waterTarget.getX(), waterTarget.getY(), waterTarget.getZ(),
-				bird.blockPosition().distManhattan(waterTarget));
-			bird.enterGotoFlight(new Vec3(waterTarget.getX() + 0.5, waterTarget.getY(), waterTarget.getZ() + 0.5));
-		}
-	}
-
-	/**
-	 * 闲逛:
-	 * - 湿地:有水面朝水边活动(近水飞行概率低),80 格内无水 → 长距离探索飞行;
-	 * - 其余:随机短距蹦跳(可站立点),距离够远且概率命中 → 短途飞行跳跃。
-	 */
+	/** 林间鸟在树上短跳或换树，村野鸟往返地面和树冠，草地鸟以步行为主。 */
 	static class StrollGoal extends Goal {
 		private final BirdEntity bird;
 		private BlockPos target;
@@ -1213,63 +1338,49 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public boolean canUse() {
-			if (bird.isFlying() || bird.getState() == State.TAKEOFFING
-				|| bird.getState() == State.SLEEPING || bird.getState() == State.ALERTING) {
-				return false;
+			if (bird.state != State.IDLE || !bird.getNavigation().isDone()
+				|| (!bird.onGround() && !bird.isInWater())) return false;
+			BirdSpecies species = bird.species();
+			boolean aerial = species.foraging() == Foraging.AERIAL;
+			if (bird.getRandom().nextInt(aerial ? 25 : 120) != 0) return false;
+
+			boolean perched = bird.isPerch(bird.blockPosition());
+			fly = bird.getRandom().nextFloat() < species.strollFlyChanceNearWater();
+			if (!fly) {
+				int radius = species.seeksWater() ? (int) species.waterFlyThreshold() : 10;
+				target = bird.walkingSpot(perched, perched ? 3 : radius).orElse(null);
+				if (target != null) return true;
 			}
-			if (!bird.getNavigation().isDone() || bird.getRandom().nextInt(120) != 0) {
-				return false;
-			}
-			BlockPos base = bird.blockPosition();
-			if (bird.species().habitat() == Habitat.WETLAND) {
-				// 80 格内有水 → 明确朝采到的水位置移动(水源倾向可见)
-				Optional<BlockPos> water = bird.findWaterPosition(bird.species().waterRange());
-				if (water.isPresent()) {
-					BlockPos w = water.get();
-					target = w.offset(bird.getRandom().nextInt(7) - 3, 0, bird.getRandom().nextInt(7) - 3);
-					fly = bird.getRandom().nextFloat() < bird.species().strollFlyChanceNearWater();
-					return true;
-				}
-				// 80 格内无水 → 长距离探索飞行:覆盖式移动,落地后搜水窗口随位置推移
-				float yaw = bird.getYRot() + (bird.getRandom().nextFloat() * 2.0F - 1.0F) * 160.0F;
-				double dist = bird.species().strollFlyMinDist()
-					+ bird.getRandom().nextDouble() * (bird.species().strollFlyMaxDist() - bird.species().strollFlyMinDist());
-				Vec3 dir = Vec3.directionFromRotation(0.0F, yaw);
-				Vec3 p = bird.position().add(dir.scale(dist));
-				target = BlockPos.containing(p.x, bird.position().y, p.z);
-				fly = bird.getRandom().nextFloat() < bird.species().strollFlyChanceExplore();
-				return true;
-			}
-			// 非湿地:随机短距蹦跳(要求远离水域,理由同 ForageGoal);距离够远才用短途飞行
-			for (int i = 0; i < 8; i++) {
-				BlockPos candidate = base.offset(
-					bird.getRandom().nextInt(STROLL_SAMPLE_RADIUS * 2 + 1) - STROLL_SAMPLE_RADIUS,
-					0, bird.getRandom().nextInt(STROLL_SAMPLE_RADIUS * 2 + 1) - STROLL_SAMPLE_RADIUS);
-				if (bird.standableAt(candidate) && bird.isDryLand(candidate)) {
-					target = candidate;
-					fly = base.distManhattan(candidate) > 6
-						&& bird.getRandom().nextFloat() < bird.species().strollFlyChanceNearWater();
-					return true;
-				}
-			}
-			// 8 次采样都找不到「远离水域的干燥点」(深坑/峡谷底被水包围的干燥平台):
-			// 触发探索飞行离开水域环境 —— 否则鸟被困在原地,视觉上「待在水里不飞走」
-			float yaw = bird.getYRot() + (bird.getRandom().nextFloat() * 2.0F - 1.0F) * 160.0F;
-			double dist = 15.0 + bird.getRandom().nextDouble() * 15.0;
-			Vec3 dir = Vec3.directionFromRotation(0.0F, yaw);
-			Vec3 p = bird.position().add(dir.scale(dist));
-			target = BlockPos.containing(p.x, bird.position().y, p.z);
 			fly = true;
-			return true;
+			if (species.seeksWater()) {
+				target = bird.findWaterPosition(species.waterRange()).orElse(null);
+				if (target != null && !target.equals(bird.blockPosition())) return true;
+				if (bird.nearWater(bird.blockPosition())
+					|| bird.getRandom().nextFloat() >= species.strollFlyChanceExplore()) return false;
+			} else {
+				boolean tree = species.prefersTrees(false)
+					|| (species.habitat() == Habitat.VILLAGE && !perched && bird.getRandom().nextBoolean());
+				int range = aerial ? (int) species.strollFlyMaxDist() : STROLL_SAMPLE_RADIUS;
+				target = bird.findLandSpot(tree, range).orElse(null);
+				if (target == null && tree) target = bird.findLandSpot(false, range).orElse(null);
+				if (target != null) return true;
+			}
+			// 低洼处或连续水面找不到合适落脚点时向外探索，避免反复困在原处。
+			float yaw = bird.getYRot() + (bird.getRandom().nextFloat() * 2 - 1) * 160;
+			double dist = species.strollFlyMinDist() + bird.getRandom().nextDouble()
+				* (species.strollFlyMaxDist() - species.strollFlyMinDist());
+			BlockPos column = BlockPos.containing(bird.position().add(Vec3.directionFromRotation(0, yaw).scale(dist)));
+			if (!bird.level().hasChunkAt(column)) return false;
+			target = bird.level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, column);
+			return bird.standableAt(target);
 		}
 
 		@Override
 		public void start() {
 			if (fly) {
-				bird.enterGotoFlight(new Vec3(target.getX() + 0.5, target.getY(), target.getZ() + 0.5));
+				bird.enterGotoFlight(Vec3.atBottomCenterOf(target));
 			} else {
-				bird.getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5,
-					bird.species().movementSpeed() * GROUND_NAV_SPEED_MULTIPLIER);
+				bird.walkTo(target);
 			}
 		}
 	}
@@ -1297,7 +1408,7 @@ public class BirdEntity extends PathfinderMob implements GeoEntity {
 
 		@Override
 		public void start() {
-			bird.playSound(bird.species().ambient(), 1.0F, 0.9F + bird.getRandom().nextFloat() * 0.3F);
+			bird.playSound(bird.species().sounds().ambient(), 1.0F, 0.9F + bird.getRandom().nextFloat() * 0.3F);
 		}
 	}
 }

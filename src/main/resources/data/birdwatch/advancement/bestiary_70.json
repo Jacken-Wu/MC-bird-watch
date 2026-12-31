@@ -1,0 +1,29 @@
+{
+	"parent": "birdwatch:bestiary_30",
+	"display": {
+		"icon": {
+			"id": "birdwatch:bestiary",
+			"components": {
+				"minecraft:item_model": "birdwatch:advancement/bestiary_70"
+			}
+		},
+		"title": {
+			"translate": "advancements.birdwatch.bestiary_70.title"
+		},
+		"description": {
+			"translate": "advancements.birdwatch.bestiary_70.description"
+		},
+		"frame": "goal",
+		"show_toast": true,
+		"announce_to_chat": true,
+		"hidden": false
+	},
+	"criteria": {
+		"bestiary_70": {
+			"trigger": "birdwatch:bestiary_full",
+			"conditions": {
+				"min_percent": 70
+			}
+		}
+	}
+}

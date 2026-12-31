@@ -2,7 +2,10 @@
   "parent": "birdwatch:photo_first",
   "display": {
     "icon": {
-      "id": "birdwatch:camera"
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/tit_unlock"
+      }
     },
     "title": {
       "translate": "advancements.birdwatch.tit_unlock.title"

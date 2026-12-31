@@ -1,5 +1,7 @@
 # 白鹭模型/动画精修指引(M2b,Blockbench 工作流)
 
+> 0.2.1 的 12 种鸟都使用 GeckoLib 5，当前流程见[模型工程和生成流程](./docs/birds.md)。白鹭工程在 [little_egret.geo.bbmodel](./blockbench/little_egret/little_egret.geo.bbmodel)，颈骨层级为 `body → neckLower → neckMiddle → neckUpper → head`。下文为历史记录，旧版尺寸、枢轴和绑定表仅供参考。
+
 > 适用对象:想自己精修白鹭模型与动画的开发者。
 > 前提:本机网络无法安装 GeckoLib(官方/Modrinth maven 均不可达),模型与动画走 **vanilla 原版体系**:
 > 模型 = Blockbench 可视化建模,导出 Java 类;动画 = 现有代码姿态(后续可升级原版关键帧 JSON)。

@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
@@ -24,14 +25,15 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * 观鸟图鉴界面(M2a:单物种条目)。
+ * 观鸟图鉴界面，每页一个物种。
  *
  * 左栏:物种名 + 预览图(未解锁为干净剪影)+ 照片槽(居中于预览下方,点击贴入印刷照片);
  * 右栏:学名 / 档位与最高分 / 习性 / 拍摄建议,内容超出时右侧出现滚动条(滚轮滚动);
- * 底部一行工具条:上一页/下一页(关闭按钮两侧)+ 搜索框/搜索按钮(禁用预留,M4 启用)。
+ * 底部一行工具条:翻页、关闭、按名称或学名实时搜索。
  */
 public class HandbookScreen extends Screen {
 	private static final int PANEL_W_MAX = 820;  // 两栏总宽上限(含间距)
@@ -46,7 +48,7 @@ public class HandbookScreen extends Screen {
 	private record PhotoTex(Identifier id, int w, int h) {
 	}
 	/** 物种列表(页序 = SpeciesRegistry.all() 注册序)与当前页 */
-	private final List<BirdSpecies> speciesList;
+	private List<BirdSpecies> visibleSpecies = SpeciesRegistry.all();
 	private int pageIndex;
 	/** 搜索关键字(空 = 显示全部;实时过滤 id/中文名/学名) */
 	private String searchQuery = "";
@@ -58,31 +60,28 @@ public class HandbookScreen extends Screen {
 	/** 右栏滚动偏移(px)与内容总高(渲染时更新) */
 	private double rightScroll;
 	private int rightTotalH;
-	/** 屏幕内提示(贴入结果;聊天消息会被界面遮挡,故绘制于界面顶部) */
+	/** 贴入结果提示绘制在面板与工具条之间。 */
 	private String notice;
 	private long noticeUntil;
 
 	public HandbookScreen() {
 		super(Component.translatable("screen.birdwatch.handbook"));
-		// M4a:遍历 SpeciesRegistry 生成条目列表,翻页切换
-		this.speciesList = SpeciesRegistry.all();
-		this.pageIndex = 0;
 	}
 
-	/** 当前可见物种(按搜索过滤;空查询 = 全部);页序 = 注册序 */
-	private List<BirdSpecies> visibleSpecies() {
+	/** 仅在搜索词或界面变化时过滤，避免扫描照片时逐张重复翻译所有物种名。 */
+	private List<BirdSpecies> filterSpecies() {
 		if (searchQuery.isBlank()) {
-			return speciesList;
+			return SpeciesRegistry.all();
 		}
-		String q = searchQuery.trim().toLowerCase();
-		return speciesList.stream().filter(s -> {
-			if (s.id().toLowerCase().contains(q)) {
+		String q = searchQuery.trim().toLowerCase(Locale.ROOT);
+		return SpeciesRegistry.all().stream().filter(s -> {
+			if (s.id().contains(q) || s.directoryName().contains(q)) {
 				return true;
 			}
-			// 中文名/学名按当前语言匹配
+			// 在当前语言下也可按本地化名、学名及括号中的别名查找。
 			for (String field : new String[]{"name", "scientific"}) {
 				if (Component.translatable("handbook.birdwatch." + s.id() + "." + field)
-					.getString().toLowerCase().contains(q)) {
+					.getString().toLowerCase(Locale.ROOT).contains(q)) {
 					return true;
 				}
 			}
@@ -92,12 +91,7 @@ public class HandbookScreen extends Screen {
 
 	/** 当前页物种 id */
 	private String speciesId() {
-		return visibleSpecies().get(pageIndex).id();
-	}
-
-	/** 当前页物种 */
-	private BirdSpecies species() {
-		return visibleSpecies().get(pageIndex);
+		return visibleSpecies.get(pageIndex).id();
 	}
 
 	/** 图鉴条目文案 key:handbook.birdwatch.<物种>.<字段> */
@@ -108,49 +102,57 @@ public class HandbookScreen extends Screen {
 	/** 翻页按钮可用态(首尾页对应按钮禁用);点击翻页后必须调用,否则状态滞后 */
 	private void refreshPaging() {
 		prevButton.active = pageIndex > 0;
-		nextButton.active = pageIndex < visibleSpecies().size() - 1;
+		nextButton.active = pageIndex < visibleSpecies.size() - 1;
 	}
 
 	@Override
 	protected void init() {
 		super.init();
 		clearWidgets();
+		visibleSpecies = filterSpecies();
+		pageIndex = Math.clamp(pageIndex, 0, Math.max(0, visibleSpecies.size() - 1));
 		// 底部一行工具条(紧凑):上一页 | 下一页 | 关闭 | 搜索框 | 搜索按钮
 		int y = this.height - 28;
+		int gap = 6;
+		int toolbarW = Math.min(this.width - 20, 474);
+		int x = (this.width - toolbarW) / 2;
+		int pageW = Math.min(60, toolbarW / 6);
+		int closeW = Math.min(100, toolbarW / 5);
+		int sw = toolbarW - pageW * 2 - closeW - 50 - gap * 4;
 		prevButton = Button.builder(Component.translatable("gui.birdwatch.prev_page"), b -> {
 			if (pageIndex > 0) {
 				pageIndex--;
 				rightScroll = 0;
 				refreshPaging();
 			}
-		}).bounds(this.width / 2 - 190, y, 60, 20).build();
+		}).bounds(x, y, pageW, 20).build();
+		x += pageW + gap;
 		nextButton = Button.builder(Component.translatable("gui.birdwatch.next_page"), b -> {
-			if (pageIndex < speciesList.size() - 1) {
+			if (pageIndex < visibleSpecies.size() - 1) {
 				pageIndex++;
 				rightScroll = 0;
 				refreshPaging();
 			}
-		}).bounds(this.width / 2 - 122, y, 60, 20).build();
+		}).bounds(x, y, pageW, 20).build();
+		x += pageW + gap;
 		closeButton = Button.builder(Component.translatable("gui.birdwatch.close"), b -> this.onClose())
-			.bounds(this.width / 2 - 50, y, 100, 20).build();
-		int sw = Math.min(180, this.width / 2 - 130);
-		searchBox = new EditBox(Minecraft.getInstance().font, this.width / 2 + 60, y + 1, sw, 18,
+			.bounds(x, y, closeW, 20).build();
+		x += closeW + gap;
+		searchBox = new EditBox(font, x, y + 1, sw, 18,
 			Component.translatable("screen.birdwatch.handbook.search_hint"));
+		// 从照片选择页返回、缩放窗口后保留搜索词和页码。
+		searchBox.setValue(searchQuery);
 		// 实时过滤:id / 中文名 / 学名;过滤后回到第一页
 		searchBox.setResponder(text -> {
 			searchQuery = text;
+			visibleSpecies = filterSpecies();
 			pageIndex = 0;
 			rightScroll = 0;
 			refreshPaging();
 		});
 		searchButton = Button.builder(Component.translatable("screen.birdwatch.handbook.search"),
-			b -> {
-			}).bounds(this.width / 2 + 64 + sw, y, 50, 20).build();
-		// 翻页 M4a 启用(页序 = 注册序);搜索 M4a 启用(实时过滤)
+			b -> setFocused(searchBox)).bounds(x + sw + gap, y, 50, 20).build();
 		refreshPaging();
-		searchButton.active = true;
-		searchBox.setFocused(false);
-		searchBox.active = true;
 		this.addRenderableWidget(prevButton);
 		this.addRenderableWidget(nextButton);
 		this.addRenderableWidget(closeButton);
@@ -217,22 +219,18 @@ public class HandbookScreen extends Screen {
 		return columnWidth() - 20;
 	}
 
-	/** 预览高:16:9 为主,受面板高压缩(预览底 + 提示行不溢出面板) */
-	private int previewH() {
-		int byRatio = previewW() * 9 / 16;
-		return Math.min(byRatio, Math.max(60, panelHeight() - 40));
-	}
-
-	private int previewTop() {
-		return PANEL_TOP + 20;
+	private List<FormattedCharSequence> nameLines() {
+		return font.split(Component.translatable(speciesKey("name")), previewW());
 	}
 
 	/**
 	 * 预览区 = 贴入槽(点击大图贴入印刷照片解锁):
 	 * {x, y, w, h},渲染与点击共用同一坐标源。
 	 */
-	private int[] previewRect() {
-		return new int[]{panelLeft() + 10, previewTop(), previewW(), previewH()};
+	private int[] previewRect(int nameLineCount) {
+		int top = PANEL_TOP + 10 + nameLineCount * LINE_H;
+		int height = Math.min(previewW() * 9 / 16, Math.max(60, panelBottom() - top - 20));
+		return new int[]{panelLeft() + 10, top, previewW(), height};
 	}
 
 	/**
@@ -255,7 +253,7 @@ public class HandbookScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		Minecraft mc = Minecraft.getInstance();
 		// 搜索无结果:绘制空态后直接结束(后续渲染依赖当前物种,必须守卫)
-		if (visibleSpecies().isEmpty()) {
+		if (visibleSpecies.isEmpty()) {
 			int pl = panelLeft();
 			int colW = columnWidth();
 			graphics.fill(pl, PANEL_TOP, pl + colW, panelBottom(), 0x99000000);
@@ -270,31 +268,35 @@ public class HandbookScreen extends Screen {
 		int pl = panelLeft();
 		int rx = rightX();
 		int colW = columnWidth();
-		int pW = previewW();
-		int pH = previewH();
 
 		// 两栏背景(左右对称,顶/底一致)
 		graphics.fill(pl, PANEL_TOP, pl + colW, panelBottom(), 0x99000000);
 		graphics.fill(rx, PANEL_TOP, rx + colW, panelBottom(), 0x99000000);
 
-		// 标题(带页码,如「观鸟图鉴 1/3」;搜索时页码基于过滤结果)
+		// 搜索时页码基于过滤结果。
 		Component title = this.getTitle().copy()
-			.append(" " + (pageIndex + 1) + "/" + visibleSpecies().size());
+			.append(" " + (pageIndex + 1) + "/" + visibleSpecies.size());
 		graphics.text(mc.font, title, this.width / 2 - mc.font.width(title) / 2, 8, 0xFFFFFFFF);
 
 		// 屏幕内提示(贴入成功/失败),显示 3 秒
 		if (notice != null && mc.level != null && mc.level.getGameTime() < noticeUntil) {
-			Component noticeText = Component.literal(notice);
-			graphics.text(mc.font, noticeText, this.width / 2 - mc.font.width(noticeText) / 2, 20, 0xFF55FF55);
+			var message = font.split(Component.literal(notice), this.width - 20);
+			int noticeY = panelBottom() + (22 - message.size() * LINE_H) / 2;
+			for (FormattedCharSequence line : message) {
+				graphics.centeredText(font, line, this.width / 2, noticeY, 0xFF55FF55);
+				noticeY += LINE_H;
+			}
 		} else {
 			notice = null;
 		}
 
 		// ---- 左栏:物种名 + 预览区(= 贴入槽,点击大图贴入印刷照片) ----
-		graphics.text(mc.font, Component.translatable(speciesKey("name")),
-			pl + 10, PANEL_TOP + 6, 0xFFFFFFFF);
-		int[] pv = previewRect();
-		int px = pv[0], py = pv[1];
+		List<FormattedCharSequence> name = nameLines();
+		for (int i = 0; i < name.size(); i++) {
+			graphics.text(font, name.get(i), pl + 10, PANEL_TOP + 6 + i * LINE_H, 0xFFFFFFFF);
+		}
+		int[] pv = previewRect(name.size());
+		int px = pv[0], py = pv[1], pW = pv[2], pH = pv[3];
 		boolean hasPhoto = false;
 		if (unlocked) {
 			String slot = HandbookProgress.slotPhoto(speciesId());
@@ -318,9 +320,13 @@ public class HandbookScreen extends Screen {
 		} else {
 			// 未解锁:干净的深色剪影(不显示贴图)
 			graphics.fill(px, py, px + pW, py + pH, 0xFF141414);
-			graphics.text(mc.font, Component.literal("???"), px + pW / 2 - 14, py + pH / 2 - 6, 0xFF666666);
-			Component lockHint = Component.translatable("screen.birdwatch.handbook.preview_locked");
-			graphics.text(mc.font, lockHint, px + pW / 2 - mc.font.width(lockHint) / 2, py + pH / 2 + 8, 0xFF444444);
+			var hint = font.split(Component.translatable("screen.birdwatch.handbook.preview_locked"), pW - 8);
+			int hintY = py + (pH - (hint.size() + 1) * LINE_H) / 2;
+			graphics.centeredText(font, "???", px + pW / 2, hintY, 0xFFAAAAAA);
+			for (FormattedCharSequence line : hint) {
+				hintY += LINE_H;
+				graphics.centeredText(font, line, px + pW / 2, hintY, 0xFF888888);
+			}
 		}
 		// 金色边框:提示整块预览区可点击贴入
 		graphics.outline(px - 1, py - 1, pW + 2, pH + 2, 0xFF886600);
@@ -337,16 +343,18 @@ public class HandbookScreen extends Screen {
 		int textW = colW - 28;
 		int visTop = PANEL_TOP + 4;
 		int visBottom = panelBottom() - 4;
-		List<String> lines = buildRightLines(mc, unlocked, textW);
+		List<FormattedCharSequence> lines = buildRightLines(unlocked, textW);
 		rightTotalH = lines.size() * LINE_H + 8;
 		rightScroll = clampScroll(rightScroll);
 		int y = visTop - (int) rightScroll;
-		for (String line : lines) {
-			if (y + LINE_H >= visTop && y <= visBottom) { // 裁剪绘制
-				graphics.text(mc.font, Component.literal(line), rx + 10, y, lineColor(line));
+		graphics.enableScissor(rx, visTop, rx + colW, visBottom);
+		for (FormattedCharSequence line : lines) {
+			if (y + LINE_H > visTop && y < visBottom) {
+				graphics.text(font, line, rx + 10, y, 0xFFBBBBBB);
 			}
 			y += LINE_H;
 		}
+		graphics.disableScissor();
 		// 滚动条(内容超出时才显示)
 		if (rightTotalH > visBottom - visTop) {
 			drawScrollbar(graphics, rx + colW - 6, visTop, visBottom - visTop);
@@ -357,51 +365,26 @@ public class HandbookScreen extends Screen {
 	}
 
 	/** 右栏文本行(预计算;标题行特殊颜色) */
-	private List<String> buildRightLines(Minecraft mc, boolean unlocked, int textW) {
-		List<String> lines = new ArrayList<>();
+	private List<FormattedCharSequence> buildRightLines(boolean unlocked, int textW) {
+		List<FormattedCharSequence> lines = new ArrayList<>();
 		String sci = unlocked ? Component.translatable(speciesKey("scientific")).getString() : "???";
-		lines.add("[学名] " + sci);
+		lines.addAll(font.split(heading("screen.birdwatch.handbook.scientific_label", " " + sci), textW));
 		int score = maxScore();
 		String tierKey = score >= 95 ? "handbook.birdwatch.tier.perfect"
 			: score >= 80 ? "handbook.birdwatch.tier.excellent"
 			: score >= 60 ? "handbook.birdwatch.tier.unlock" : "handbook.birdwatch.tier.none";
-		lines.add("[评分] " + score + "  " + Component.translatable(tierKey).getString());
-		lines.add("");
-		lines.add("[习性]");
-		lines.addAll(wrapText(mc, Component.translatable(speciesKey("habitat")).getString(), textW));
-		lines.add("");
-		lines.add("[拍摄建议]");
-		lines.addAll(wrapText(mc, Component.translatable(speciesKey("tip")).getString(), textW));
+		lines.addAll(font.split(heading("handbook.birdwatch.score_label",
+			" " + score + "  " + Component.translatable(tierKey).getString()), textW));
+		for (String field : List.of("habitat", "tip")) {
+			lines.add(FormattedCharSequence.EMPTY);
+			lines.addAll(font.split(heading("handbook.birdwatch." + field + "_label", ""), textW));
+			lines.addAll(font.split(Component.translatable(speciesKey(field)), textW));
+		}
 		return lines;
 	}
 
-	/** 行颜色:[标题] 蓝色,其余灰色 */
-	private int lineColor(String line) {
-		return line.startsWith("[") ? 0xFF88CCFF : 0xFFBBBBBB;
-	}
-
-	/** 中文友好换行:逐字符累加,超宽回退最近空格断点 */
-	private static List<String> wrapText(Minecraft mc, String full, int maxW) {
-		List<String> lines = new ArrayList<>();
-		StringBuilder line = new StringBuilder();
-		int lastSpace = -1;
-		for (int i = 0; i < full.length(); i++) {
-			char c = full.charAt(i);
-			line.append(c);
-			if (c == ' ') {
-				lastSpace = line.length();
-			}
-			if (mc.font.width(line.toString()) > maxW) {
-				int cut = lastSpace > 0 ? lastSpace : Math.max(1, line.length() - 1);
-				lines.add(line.substring(0, cut));
-				line.delete(0, cut);
-				lastSpace = -1;
-			}
-		}
-		if (!line.isEmpty()) {
-			lines.add(line.toString());
-		}
-		return lines;
+	private static Component heading(String key, String suffix) {
+		return Component.literal("[").append(Component.translatable(key)).append("]" + suffix).withColor(0x88CCFF);
 	}
 
 	private double clampScroll(double value) {
@@ -426,13 +409,17 @@ public class HandbookScreen extends Screen {
 	@Override
 	public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean bl) {
 		if (super.mouseClicked(event, bl)) {
+			// 容器在点击回调之后将焦点移给按钮，搜索时把它交还给输入框。
+			if (getFocused() == searchButton) {
+				setFocused(searchBox);
+			}
 			return true;
 		}
-		if (event.button() != 0) {
+		if (event.button() != 0 || visibleSpecies.isEmpty()) {
 			return false;
 		}
 		// 点击预览区(= 贴入槽)贴入印刷照片
-		int[] pv = previewRect();
+		int[] pv = previewRect(nameLines().size());
 		double mx = event.x();
 		double my = event.y();
 		if (mx >= pv[0] && mx < pv[0] + pv[2] && my >= pv[1] && my < pv[1] + pv[3]) {
@@ -536,10 +523,6 @@ public class HandbookScreen extends Screen {
 	// ------------------------------------------------------------------
 	// 纹理
 	// ------------------------------------------------------------------
-
-	private Identifier speciesTexture() {
-		return species().textureId();
-	}
 
 	/**
 	 * 照片预览:读印刷图(printId,客户端缓存),按印刷裁剪矩形裁切后注册纹理。

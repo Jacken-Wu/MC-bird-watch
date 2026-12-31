@@ -2,7 +2,10 @@
   "parent": "birdwatch:tit_excellent",
   "display": {
     "icon": {
-      "id": "birdwatch:camera"
+      "id": "birdwatch:camera",
+      "components": {
+        "minecraft:item_model": "birdwatch:advancement/tit_perfect"
+      }
     },
     "title": {
       "translate": "advancements.birdwatch.tit_perfect.title"

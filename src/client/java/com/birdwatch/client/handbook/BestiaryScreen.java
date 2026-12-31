@@ -168,8 +168,9 @@ public class BestiaryScreen extends Screen {
 		// 底部:解锁计数 + 页码
 		List<String> visible = visibleIds();
 		int pages = Math.max(1, (visible.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+		int count = BestiaryProgress.unlocked().size();
 		String line = Component.translatable("screen.birdwatch.bestiary.count",
-			BestiaryProgress.unlocked().size(), BestiaryRegistry.allIds().size()).getString()
+			count, entityIds.size(), BestiaryRegistry.completionPercent(count)).getString()
 			+ "  " + (pageIndex + 1) + "/" + pages;
 		graphics.text(mc.font, Component.literal(line),
 			this.width / 2 - mc.font.width(line) / 2, this.height - 46, 0xFF888888);

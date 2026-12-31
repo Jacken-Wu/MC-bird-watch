@@ -1,6 +1,7 @@
 package com.birdwatch.client.photo;
 
 import com.birdwatch.bird.SpeciesRegistry;
+import com.birdwatch.camera.LensRegistry;
 import com.birdwatch.client.CameraSession;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -24,7 +25,7 @@ import java.util.Optional;
  * 对焦质量 / 画面占比 / 运动模糊(含稳定性)/ 噪点 / 遮挡。
  *
  * 拍摄判定纯客户端(设计定稿,休闲定位无防作弊);
- * 只对「画面内」的鸟评分 —— 相机视锥内(纵向 FOV)且距离 ≤ 100m。
+ * 只对相机视锥内、当前焦距识别范围内的鸟评分。
  *
  * 权重:对焦 30% / 占比 25% / 运动模糊 20% / 噪点 15% / 遮挡 10%。
  */
@@ -39,7 +40,7 @@ public final class PhotoScorer {
 	private static final double SCAN_FOCAL_MIN = 24.0;
 	private static final double SCAN_RANGE_MIN = 8.0;
 	private static final double SCAN_FOCAL_MAX = 400.0;
-	private static final double SCAN_RANGE_MAX = 200.0;
+	private static final double SCAN_RANGE_MAX = LensRegistry.MAX_RANGE;
 	/** 全画幅弥散圆(mm),与 DoF 后处理一致 */
 	private static final double COC_THRESHOLD = 0.03;
 	/** 参考画面高度(像素,评分用归一化尺寸) */
